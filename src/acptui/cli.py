@@ -98,6 +98,8 @@ def _parser() -> argparse.ArgumentParser:
     options.add_argument("agent", help="agent id or program")
     options.add_argument("args", nargs=argparse.REMAINDER, help="arguments for a program")
     sub.add_parser("config", help="print the config file path")
+    t3 = sub.add_parser("t3", help="open the Telegram-like TUI for T3 Code environments")
+    t3.add_argument("t3_args", nargs=argparse.REMAINDER, help="arguments forwarded to `t3tui`")
     return parser
 
 
@@ -148,6 +150,11 @@ def main(argv: Sequence[str] | None = None) -> None:
             return
         case "config":
             print(options.config or config_path())
+            return
+        case "t3":
+            from acptui.t3.cli import main as t3_main
+
+            t3_main(options.t3_args, prog="acptui t3")
             return
         case "serve":
             raise SystemExit(serve_web(options, list(argv if argv is not None else sys.argv[1:])))

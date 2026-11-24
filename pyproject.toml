@@ -58,9 +58,11 @@ Source = "https://github.com/phil65/acptui"
 
 [project.scripts]
 acptui = "acptui.cli:main"
+t3tui = "acptui.t3.cli:main"
 
 [project.optional-dependencies]
 notify = ["desktop-notifier>=6.2"]  # native desktop notifications (D-Bus, macOS, WinRT)
+t3 = ["pyt3client[native]>=0.4.0"]  # T3 Code Telegram-like TUI client
 
 [dependency-groups]
 dev = [
