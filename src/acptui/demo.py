@@ -6,8 +6,6 @@ calls, a live terminal and a diff behind a permission request; ``/echo``, ``/slo
 ``/fail`` and ``/crash`` exercise other paths. Nothing is ever written to disk.
 """
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 from dataclasses import dataclass, field
@@ -760,7 +758,7 @@ class DemoAgent(Agent):
         await anyio.sleep(_delay() * 5)
         try:
             head = "".join(target.read_text(encoding="utf-8").splitlines(keepends=True)[:5])
-        except (OSError, UnicodeDecodeError):
+        except OSError, UnicodeDecodeError:
             head = "(file not readable)"
         await self._send(
             session,

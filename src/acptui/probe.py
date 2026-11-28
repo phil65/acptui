@@ -5,8 +5,6 @@ runs ``initialize`` once against the configured command (no session), shows what
 agent negotiated and remembers it (``agent_versions.json`` in the state directory).
 """
 
-from __future__ import annotations
-
 from dataclasses import asdict, dataclass
 import json
 import os
@@ -95,7 +93,7 @@ class ProbeResults:
         """All results (unreadable entries skipped)."""
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except OSError, ValueError:
             return {}
         results: dict[str, ProbeResult] = {}
         if isinstance(data, dict):

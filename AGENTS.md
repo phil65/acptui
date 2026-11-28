@@ -32,6 +32,13 @@ there is no v1 code path. AGPL-3.0-or-later; a few UI pieces are adapted from to
   - `widgets/conversation.py`: `ConversationView` renders `Change`s in order from a
     queue (one render loop per view); `widgets/blocks.py` has one widget per entry
     kind; `diff.py`, `terminal.py`, `prompt.py` (editor + completion), `status.py`.
+  - `widgets/sidebar.py`: `SideBar` (`ctrl+b`), collapsible Plan (`PlanPanel`, synced from
+    `SessionScreen._update_plans` on plan changes, auto-open via the `sidebar` setting) and
+    Files (`widgets/files.py` `FileTree`) sections. While it is open the screen has the
+    class `-sidebar-open` and the conversation's `PlanView` shows only its summary line.
+  - `screens/picker.py`: pinned agents (`pinned_agents`) first, `1`-`9` start them; `p`
+    here or in `screens/agent.py` posts `PinToggled`, the app saves the list and refills
+    the picker.
   - `screens/`: `permission.py`, `elicitation.py`, `dialogs.py` (session list, config,
     fork, rename, confirm, help), `providers.py`, `picker.py`, `log.py`.
 - `src/acptui/ui/app.py` also keeps the **tabs** (one `SessionScreen` per Textual mode,
@@ -64,6 +71,7 @@ there is no v1 code path. AGPL-3.0-or-later; a few UI pieces are adapted from to
 | Spec coverage table | `docs/spec-coverage.md` (keep it in sync with code and tests) |
 | Screenshots | `uv run python scripts/screenshots.py` -> `docs/images/*.svg` |
 | A new setting | `config.py` `Settings`, `FIELDS` in `ui/screens/settings.py`, `on_settings_changed` in `ui/app.py`, `docs/usage.md` |
+| A layout setting | `LayoutSettings` in `ui/screens/session.py`, `AcpTui.layout_settings` / `apply_layout` |
 | toad feature status | `docs/toad-comparison.md` (keep it in sync) |
 
 ## Commands
@@ -73,7 +81,7 @@ uv sync --all-extras
 uv run pytest                 # protocol tests run the demo agent as a subprocess
 uv run ruff check . && uv run ruff format --check .
 uv run ty check               # src and tests; must report nothing
-uv run mkdocs-mknodes build   # docs: README + docs/*.md + generated API pages
+uv run mknodes build          # docs: README + docs/*.md + generated API pages
 uv run acptui run demo        # try it
 ```
 
@@ -94,6 +102,14 @@ uv run acptui run demo        # try it
   edit the tree meanwhile (the hook stashes unstaged changes).
 - UI tests use `App.run_test()` with the real demo agent; wait with the `until`
   helper in `tests/test_app.py`, never fixed sleeps alone.
+
+## Specs
+
+| Spec | URL | Targets | Code | Update check |
+|---|---|---|---|---|
+| Agent Client Protocol v2 (draft) | https://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v2.0.0-beta.4 | via `aclientp>=0.6.0`, which pins `schema-v2.0.0-beta.4` (aclientp `schema/v2/VERSION`); `InitializeRequest(protocol_version=2)` | `src/acptui/protocol/` | `python -m aclientp.schema_reference --protocol 2 latest` (in aclientp), aclientp releases |
+| ACP Streamable HTTP & WebSocket transport (RFD, experimental) | https://agentclientprotocol.com/rfds/streamable-http-websocket-transport | via aclientp (`aclientp.ws_transport`) | `src/acptui/protocol/connection.py`, `src/acptui/serve.py` | same URL |
+| Terminal desktop notifications (OSC 777 / OSC 9 / OSC 99) | https://sw.kovidgoyal.net/kitty/desktop-notifications/ | unpinned (OSC 99 per kitty; OSC 9 / 777 are de-facto conventions without a spec) | `src/acptui/notify.py` | n/a |
 
 ## Pitfalls
 

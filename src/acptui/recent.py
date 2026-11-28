@@ -5,8 +5,6 @@ is acptui's own and spans agents and directories, like toad's session database. 
 JSON object per session in the platform state directory, newest last.
 """
 
-from __future__ import annotations
-
 import dataclasses
 from dataclasses import asdict, dataclass
 import json
@@ -70,7 +68,7 @@ class RecentSessions:
                     title=str(data.get("title", "")),
                     time=float(data.get("time", 0.0)),
                 )
-            except (ValueError, KeyError, TypeError):
+            except ValueError, KeyError, TypeError:
                 continue
             key = (session.agent_id, session.session_id)
             if (old := latest.get(key)) is not None and not session.title:

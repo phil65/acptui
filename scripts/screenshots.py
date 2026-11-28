@@ -3,12 +3,11 @@
 Run: uv run python scripts/screenshots.py
 """
 
-from __future__ import annotations
-
 import asyncio
 import os
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 
 from acptui.config import BUILTIN_AGENTS, Settings
@@ -23,6 +22,16 @@ from acptui.ui.widgets.image import ImageView
 
 
 OUT = Path(__file__).parent.parent / "docs" / "images"
+
+
+def _save(app: AcpTui, name: str) -> None:
+    """Save a screenshot without machine-specific paths (the demo agent's interpreter)."""
+    app.save_screenshot(name, str(OUT))
+    path = OUT / name
+    svg = path.read_text(encoding="utf-8")
+    path.write_text(svg.replace(sys.executable, "python"), encoding="utf-8")
+
+
 SIZE = (100, 36)
 PROJECT_README = "# my-project\n\nA small example project.\n"
 
@@ -63,10 +72,20 @@ async def session_shots(project: Path) -> None:
         await pilot.press("1")
         await wait(pilot, done)
         await pilot.pause(1)
-        plan = screen.query_one(PlanView)
+        plan = screen.conversation.query_one(PlanView)
         screen.conversation.scroll_to_widget(plan, animate=False, top=True)
         await pilot.pause(0.3)
         app.save_screenshot("session.svg", str(OUT))
+
+        await pilot.press("ctrl+b")  # the sidebar: plan and files; the plan inline in one line
+        tree = screen.sidebar.file_tree
+        await wait(pilot, lambda: bool(tree.root.children))
+        tree.root.children[0].expand()
+        await wait(pilot, lambda: bool(tree.root.children[0].children))
+        screen.conversation.scroll_to_widget(plan, animate=False, top=True)
+        await pilot.pause(0.5)
+        app.save_screenshot("sidebar.svg", str(OUT))
+        await pilot.press("ctrl+b")
 
         await send("/subagent")
         await wait(pilot, done)
@@ -120,7 +139,16 @@ async def picker_shot(project: Path) -> None:
     app = AcpTui(Settings(theme="tokyo-night"), project)
     async with app.run_test(size=SIZE) as pilot:
         await pilot.pause(0.5)
-        app.save_screenshot("picker.svg", str(OUT))
+        _save(app, "picker.svg")
+
+
+async def launcher_shot(project: Path) -> None:
+    """The agent picker with pinned agents (number keys start them)."""
+    settings = Settings(theme="tokyo-night", pinned_agents=["claude", "codex", "agentpool"])
+    app = AcpTui(settings, project)
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.pause(0.5)
+        _save(app, "launcher.svg")
 
 
 def main() -> None:
@@ -137,6 +165,7 @@ def main() -> None:
     try:
         asyncio.run(session_shots(project))
         asyncio.run(picker_shot(project))
+        asyncio.run(launcher_shot(project))
     finally:
         shutil.rmtree(root)
 

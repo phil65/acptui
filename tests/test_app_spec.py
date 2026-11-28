@@ -1,7 +1,5 @@
 """UI tests for the rest of the v2 surface: subagents, elicitation, sessions, auth, providers."""
 
-from __future__ import annotations
-
 from typing import TYPE_CHECKING
 
 from textual.widgets import Input, OptionList, Switch
@@ -173,7 +171,7 @@ async def test_media_plans_notices_compaction_suggestions(
         await pilot.pause(0.1)
         assert '"prompt": "a dot"' in "".join(str(w.render()) for w in tool.query(".tool-text"))
 
-        plans = list(screen.query(PlanView))
+        plans = list(screen.conversation.query(PlanView))
         assert str(plans[0].border_subtitle).endswith("PLAN.md")
         assert plans[1].has_class("-removed")
         assert [n.entry.severity for n in screen.query(NoticeView)] == ["info", "warning", "error"]

@@ -1,4 +1,4 @@
-"""The files panel's filesystem: the working directory (browsable into files) plus mounts.
+"""The sidebar's filesystem: the working directory (browsable into files) plus mounts.
 
 Built from upathtools parts: an ``AutoExpandFS`` over the working directory, so
 archives, Markdown files (by section) and source files (by class / function, with
@@ -11,8 +11,6 @@ A tree node is mentioned in the prompt as ``@path`` (inside the workspace, as fo
 any file) or ``@mount:path``. Nodes that aren't plain local files (a section, a
 function, a file on a mount) are read here and embedded into the prompt.
 """
-
-from __future__ import annotations
 
 import importlib.util
 from typing import TYPE_CHECKING, Any
@@ -97,7 +95,7 @@ class Files:
             if not self.fs.exists(inner):
                 return None
             data = self._read(inner)
-        except (OSError, ValueError):
+        except OSError, ValueError:
             return None
         uri = f"{self.fs.protocol if isinstance(self.fs.protocol, str) else self.fs.protocol[0]}://{inner}"
         label = mention.rsplit("/", 1)[-1] or mention

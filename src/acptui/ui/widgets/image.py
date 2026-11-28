@@ -10,8 +10,6 @@ Images come from the block's ``data`` only; ACP v2 says clients should not fetch
 agent-supplied URI without user action, so ``uri`` is shown but never loaded.
 """
 
-from __future__ import annotations
-
 import base64
 import binascii
 import hashlib
@@ -63,7 +61,7 @@ def decode(data: str) -> PILImage | str:
         return "too large to show"
     try:
         raw = base64.b64decode(data, validate=True)
-    except (binascii.Error, ValueError):
+    except binascii.Error, ValueError:
         return "invalid base64 data"
     try:
         image = Image.open(io.BytesIO(raw))

@@ -2,10 +2,10 @@
 
 [project]
 name = "acptui"
-version = "0.4.0"
+version = "0.5.0"
 description = "Terminal UI for AI coding agents, built on ACP v2"
 readme = "README.md"
-requires-python = ">=3.13"
+requires-python = ">=3.14"
 license = "AGPL-3.0-or-later"
 license-files = ["LICENSE"]
 authors = [
@@ -21,7 +21,6 @@ classifiers = [
   "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3 :: Only",
-  "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
   "Topic :: Software Development",
   "Topic :: Software Development :: User Interfaces",
@@ -55,6 +54,8 @@ dependencies = [
 Documentation = "https://phil65.github.io/acptui/"
 Issues = "https://github.com/phil65/acptui/issues"
 Source = "https://github.com/phil65/acptui"
+"Spec: ACP schema v2" = "https://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v2.0.0-beta.4"
+"Spec: Agent Client Protocol" = "https://agentclientprotocol.com"
 
 [project.scripts]
 acptui = "acptui.cli:main"
@@ -78,15 +79,15 @@ dev = [
 ]
 benchmark = ["pyinstrument"]
 docs = [
-  "mkdocs-mknodes>=2.1.0",
   "mkdocstrings[python]",
+  "mknodes>=4.0.0",
   # Only add below (Copier)
 ]
 lint = [
   # Pinned on purpose: CI, pre-commit and editors all run exactly these versions.
   # Bump them here (template) and roll out via `copier update`.
   "ruff==0.17.6",
-  "ty==0.0.107",
+  "ty==0.0.110",
   # Only add below (Copier)
 ]
 
@@ -121,7 +122,7 @@ docstring-style = "google"
 [tool.pyright]
 venvPath = "."
 venv = ".venv"
-pythonVersion = "3.13"
+pythonVersion = "3.14"
 pythonPlatform = "All"
 typeCheckingMode = "basic"
 deprecateTypingAliases = true
@@ -148,10 +149,9 @@ asyncio_mode = "auto"
 [tool.ruff]
 line-length = 100
 extend-exclude = ["docs"]
-target-version = "py313"
+target-version = "py314"
 
 [tool.ruff.lint]
-future-annotations = true
 select = [
   "A",  # Flake8-builtins
   # "ANN",  # Flake8-Annotations
@@ -171,7 +171,6 @@ select = [
   # "ERA",  #  Eradicate
   "EXE",  # flake8-executable
   "F",  # PyFlakes
-  "FA",  # flake8-future-annotations
   # "FBT",  # flake8-boolean-trap
   # "FIX",  # flake8-fixme
   "FLY",  # flynt
@@ -256,6 +255,9 @@ ignore = [
 [tool.ruff.lint.flake8-quotes]
 docstring-quotes = "double"
 
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"__future__.annotations" = { msg = "Not needed on Python 3.14 (PEP 649)." }
+
 [tool.ruff.lint.flake8-type-checking]
 runtime-evaluated-base-classes = [
   "pydantic.BaseModel",
@@ -290,7 +292,7 @@ max-complexity = 15
 preview = true
 
 [tool.ty.environment]
-python-version = "3.13"
+python-version = "3.14"
 python-platform = "all"
 
 [tool.ty.src]
