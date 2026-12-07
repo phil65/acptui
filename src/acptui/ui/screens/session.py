@@ -957,12 +957,18 @@ class SessionScreen(Screen[None]):
     def _delivery(self, state: SessionState, *, queue: bool) -> PromptDelivery | None:
         """How a prompt goes while the agent works: ``tab`` queues, ``enter`` steers.
 
-        ``None`` (no ``delivery``: the agent's own behaviour) when the agent is idle or
-        does not advertise the value.
+        ``enter`` queues instead when the agent can queue but not steer. ``None`` (no
+        ``delivery``: the agent's own behaviour) when the agent is idle or does not
+        advertise the value.
         """
         deliveries = self.connection.deliveries if self.connection is not None else frozenset()
-        wanted: PromptDelivery = "queue" if queue else "steer"
-        return wanted if state.running and wanted in deliveries else None
+        if not state.running:
+            return None
+        if queue:
+            return "queue" if "queue" in deliveries else None
+        if "steer" in deliveries:
+            return "steer"
+        return "queue" if "queue" in deliveries else None
 
     def client_command(self, name: str, argument: str = "") -> None:
         """Run one of acptui's own slash commands (see :data:`CLIENT_COMMANDS`)."""
@@ -1043,6 +1049,8 @@ class SessionScreen(Screen[None]):
         hints = []
         if running and "steer" in deliveries:
             hints.append("enter: steer")
+        elif running and "queue" in deliveries:
+            hints.append("enter: queue")
         if running and "queue" in deliveries:
             hints.append("tab: queue")
         self.prompt.busy_hint = ", ".join(hints)

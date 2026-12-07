@@ -85,7 +85,7 @@ the account, background work, mode and model, the context window and the cost.
 | `tab` (empty prompt) | Take the agent's suggested next prompt |
 | `up` / `down` | Prompt history (kept across sessions; `history = false` turns that off) |
 | `escape` | Cancel the turn (messages waiting to be inserted still go next) |
-| `enter` (agent working) | Steer: the agent takes the message in at its next safe point, in the same turn |
+| `enter` (agent working) | Steer: the agent takes the message in at its next safe point, in the same turn (queues when the agent can queue but not steer) |
 | `tab` (agent working, text in the prompt) | Queue: the message waits for the turn to end and starts the next one |
 | `alt+z` | Withdraw the newest waiting message (its text goes back to an empty prompt) |
 | `shift+tab` | Next mode |
