@@ -257,6 +257,7 @@ class DemoSession:
     mode: str = "ask"
     model: str = "demo-fast"
     thinking: bool = True
+    fast: bool = False
     turn: asyncio.Task[None] | None = None
     archived: bool = False
     parent_id: str | None = None
@@ -285,6 +286,8 @@ class DemoSession:
                 self.model = value
             case InitialConfigOptionBoolean(config_id="thinking", value=value):
                 self.thinking = value
+            case InitialConfigOptionBoolean(config_id="fast", value=value):
+                self.fast = value
             case _:
                 pass
 
@@ -299,6 +302,7 @@ class DemoSession:
             f"- MCP servers: {servers}",
             f"- system prompt: {self.system_prompt or 'none'}",
             f"- mode: {self.mode}, model: {self.model}, thinking: {self.thinking}",
+            f"- fast mode: {self.fast}",
         ])
 
     def config_options(self) -> list[SessionConfigOption]:
@@ -336,6 +340,13 @@ class DemoSession:
                         options=[SessionConfigSelectOption(value="demo-smart", name="Demo Smart")],
                     ),
                 ],
+            ),
+            BooleanSessionConfigOption(
+                config_id="fast",
+                name="Fast mode",
+                category="speed",
+                description="Faster output, same model.",
+                current_value=self.fast,
             ),
             BooleanSessionConfigOption(
                 config_id="thinking",
@@ -573,6 +584,8 @@ class DemoAgent(Agent):
                 session.model = value
             case SetConfigOptionBooleanRequest(config_id="thinking", value=value):
                 session.thinking = value
+            case SetConfigOptionBooleanRequest(config_id="fast", value=value):
+                session.fast = value
             case _:
                 raise RequestError.invalid_params({"details": "unknown option or value"})
         return SetSessionConfigOptionResponse(config_options=session.config_options())

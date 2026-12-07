@@ -89,6 +89,7 @@ the account, background work, mode and model, the context window and the cost.
 | `tab` (agent working, text in the prompt) | Queue: the message waits for the turn to end and starts the next one |
 | `alt+z` | Withdraw the newest waiting message (its text goes back to an empty prompt) |
 | `shift+tab` | Next mode |
+| `alt+f` | Fast mode on / off, or the next speed (agents with a `speed` option) |
 | `ctrl+o` | Session options: mode, model, thought level, ... |
 | `ctrl+n` | New session |
 | `ctrl+r` | Resume a session (`d` delete, `a` archive, `h` show archived) |

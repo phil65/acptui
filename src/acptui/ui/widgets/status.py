@@ -80,7 +80,7 @@ class StatusBar(Horizontal):
         state = self.state
         if state is None:
             return Content("")
-        from acptui.ui.screens.dialogs import option_value_label
+        from acptui.ui.screens.dialogs import faster_label, option_value_label, speed_option
 
         parts: list[Content] = []
         if self.account:
@@ -95,6 +95,8 @@ class StatusBar(Horizontal):
                         (f"{option.name}: ", "$text-muted"), option_value_label(option)
                     )
                 )
+        if (speed := speed_option(state.config_options)) and (label := faster_label(speed)):
+            parts.append(Content(f"⚡ {label}").stylize("$text-accent"))
         if (usage := state.usage) is not None and usage.size:
             used = f"{human_tokens(usage.used)}/{human_tokens(usage.size)}"
             style = (

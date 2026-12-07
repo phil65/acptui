@@ -81,7 +81,7 @@ acptui agents                            # the registry and what is installed
 In the app: `enter` sends, `shift+enter` / `ctrl+j` adds a line, `/` completes the
 agent's commands, `@` completes file paths (the files are attached), while the agent
 works `enter` steers the running turn and `tab` queues a message for the next one
-(`alt+z` withdraws it; if the agent supports it), `escape` cancels the turn, `shift+tab` switches the mode, `ctrl+o` shows mode / model /
+(`alt+z` withdraws it; if the agent supports it), `escape` cancels the turn, `shift+tab` switches the mode, `alt+f` fast mode, `ctrl+o` shows mode / model /
 other options, `ctrl+n` / `ctrl+r` / `ctrl+f` start, resume and fork sessions,
 `ctrl+l` shows the agent's stderr and the protocol traffic, `ctrl+b` the sidebar (plan
 and files), `ctrl+t` opens a new tab,

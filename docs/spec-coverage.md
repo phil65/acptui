@@ -67,7 +67,7 @@ Abbreviations: `conn` = `protocol/connection.py` (`AgentConnection`), `state` =
 | `session/status` | Palette "Session status", after resume | SC `test_session_management` |
 | `session/options` | `acptui options AGENT` (`headless.py`) | SC `test_session_management`; `test_cli.py::test_options_command` |
 | `session/set_title` | `f2` | SC `test_session_management`; AS `test_fork_rename_and_session_list` |
-| `session/set_config_option` (`id` and `boolean`) | `ConfigScreen` (`ctrl+o`), `shift+tab`, palette | C `test_config_options_and_mode`; A `test_options_mode_and_palette` |
+| `session/set_config_option` (`id` and `boolean`) | `ConfigScreen` (`ctrl+o`), `shift+tab` (mode), `alt+f` (speed), palette | C `test_config_options_and_mode`; A `test_options_mode_and_palette`, `test_fast_mode_key_and_status` |
 | `session/prompt` (with idempotency key) | `conn.prompt`, `session.on_prompt_input_submitted` | A `test_echo_with_attachment_and_history` |
 | `session/prompt` with `delivery` (steer / queue); withdrawing with `$/cancel_request` | Pending messages above the prompt (`SessionState.pending`), joining the timeline on the response or the `user_message` (by `messageId`, adopted by text); `alt+z` cancels the call | `test_delivery.py::test_steer_queue_and_withdraw`, `test_enter_steers_tab_queues_alt_z_withdraws` |
 | `session/cancel` | `escape` | C `test_cancel_and_failures`; A `test_cancel_turn` |
@@ -104,7 +104,7 @@ Abbreviations: `conn` = `protocol/connection.py` (`AgentConnection`), `state` =
 | `terminal_update` (command, cwd, output snapshot, exit status, size, capabilities), `terminal_output_chunk` | `TerminalState`, `TerminalView` (live, ANSI, `\r` progress lines) | S `test_terminal_snapshot_chunks_and_exit`; SC `test_background_work_usage_and_cursors` |
 | `plan_update` (items with priority and status; markdown with path), `plan_removed` | `PlanView` in the conversation and the sidebar's `PlanPanel` | S `test_plans_update_in_place_and_can_be_removed`; SC `test_compaction_suggestions_plans_notices`; SB `test_markdown_plans_and_removed_plans` |
 | `available_commands_update` (command with input hint, skill, unknown) | `/` completion | `test_completion.py::test_complete_command`; A `test_slash_and_path_completion` |
-| `config_option_update` (select flat and grouped, boolean, unknown; categories) | `ConfigScreen`, status line | C `test_config_options_and_mode`; A `test_options_mode_and_palette` |
+| `config_option_update` (select flat and grouped, boolean, unknown; categories; `speed`: `⚡` in the status line while faster than the slowest value) | `ConfigScreen`, status line | C `test_config_options_and_mode`; A `test_options_mode_and_palette`, `test_fast_mode_key_and_status`; `test_speed.py` |
 | `session_info_update` (title, updated at) | Status line | S `test_session_level_updates` |
 | `usage_update` (used, size, cost) | Status line | S `test_session_level_updates` |
 | `notice` (info, warning, error) | `NoticeView` | SC `test_compaction_suggestions_plans_notices` |

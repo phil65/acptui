@@ -379,6 +379,35 @@ def option_value_label(option: SessionConfigOption) -> str:
             return "?"
 
 
+def speed_option(
+    options: Sequence[SessionConfigOption],
+) -> SelectSessionConfigOption | BooleanSessionConfigOption | None:
+    """The first ``speed`` option (fast mode toggle or speed selector), if any."""
+    return next(
+        (
+            o
+            for o in options
+            if isinstance(o, SelectSessionConfigOption | BooleanSessionConfigOption)
+            and is_set(o.category)
+            and o.category == "speed"
+        ),
+        None,
+    )
+
+
+def faster_label(option: SelectSessionConfigOption | BooleanSessionConfigOption) -> str | None:
+    """What to show while a speed option is faster than its slowest value, else nothing.
+
+    A boolean is faster when true; a select lists its values slowest first (ACP v2).
+    """
+    if isinstance(option, BooleanSessionConfigOption):
+        return option.name if option.current_value else None
+    values = [value for value, _, _ in _select_values(option)]
+    if not values or option.current_value == values[0]:
+        return None
+    return option_value_label(option)
+
+
 def next_select_value(option: SelectSessionConfigOption) -> str:
     """The value after the current one (wrapping around)."""
     values = [value for value, _, _ in _select_values(option)]
@@ -702,6 +731,7 @@ A terminal UI for AI coding agents speaking **ACP v2**.
 | `enter` / `tab` (agent working) | Steer the turn / queue for the next one (if supported) |
 | `alt+z` | Withdraw the newest waiting (steer / queued) message |
 | `shift+tab` | Next mode (if the agent has a mode option) |
+| `alt+f` | Fast mode on / off, or the next speed (if the agent has a speed option) |
 | `ctrl+o` | Session options: mode, model, ... |
 | `ctrl+n` | New session |
 | `ctrl+r` | Resume a session |

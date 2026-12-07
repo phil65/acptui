@@ -39,6 +39,7 @@ from acptui.ui.screens.dialogs import (
     TabsScreen,
     _select_values,
     method_description,
+    speed_option,
 )
 from acptui.ui.screens.picker import AgentPicker, PinToggled
 from acptui.ui.screens.session import LayoutSettings, SessionScreen
@@ -104,18 +105,20 @@ def session_commands(screen: SessionScreen) -> Iterator[tuple[str, str, Callable
     )
     state = screen.state
     if state is not None:
+        speed = speed_option(state.config_options)
         for option in state.config_options:
+            key = " (alt+f)" if option is speed else ""
             if isinstance(option, SelectSessionConfigOption):
                 for value, name, _ in _select_values(option):
                     callback = partial(screen.call, screen.set_config, option.config_id, value)
-                    help_text = escape(f"Set {option.name.lower()} to {name}")
+                    help_text = escape(f"Set {option.name.lower()} to {name}{key}")
                     yield f"{option.name}: {name}", help_text, callback
             elif isinstance(option, BooleanSessionConfigOption):
                 new = not option.current_value
                 callback = partial(screen.call, screen.set_config, option.config_id, new)
                 yield (
                     f"Toggle {option.name}",
-                    escape(f"Turn {option.name.lower()} {'on' if new else 'off'}"),
+                    escape(f"Turn {option.name.lower()} {'on' if new else 'off'}{key}"),
                     callback,
                 )
     connection = screen.connection

@@ -250,6 +250,31 @@ async def test_options_mode_and_palette(demo_spec: AgentSpec, workdir: Path) -> 
         assert "Mode: Ask" in str(screen.status.query_one("#status-right").render())
 
 
+async def test_fast_mode_key_and_status(demo_spec: AgentSpec, workdir: Path) -> None:
+    app = AcpTui(Settings(), workdir, demo_spec)
+    async with app.run_test(size=SIZE) as pilot:
+        screen = await connected(pilot, app)
+        await until(pilot, lambda: screen.state is not None and bool(screen.state.config_options))
+
+        def fast() -> object:
+            assert screen.state is not None
+            return next(
+                o for o in screen.state.config_options if o.config_id == "fast"
+            ).model_dump()["current_value"]
+
+        def status() -> str:
+            return str(screen.status.query_one("#status-right").render())
+
+        assert fast() is False
+        assert "⚡" not in status()
+        await pilot.press("alt+f")
+        await until(pilot, lambda: fast() is True)
+        await until(pilot, lambda: "⚡ Fast mode" in status())
+        await pilot.press("alt+f")
+        await until(pilot, lambda: fast() is False)
+        await until(pilot, lambda: "⚡" not in status())
+
+
 async def test_new_and_resume_session(demo_spec: AgentSpec, workdir: Path) -> None:
     app = AcpTui(Settings(), workdir, demo_spec)
     async with app.run_test(size=SIZE) as pilot:

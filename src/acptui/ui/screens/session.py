@@ -18,6 +18,7 @@ from aclientp.exceptions import RequestError
 from aclientp.schema.v2 import (
     AuthMethodAgent,
     AuthMethodTerminal,
+    BooleanSessionConfigOption,
     Command,
     DeclineElicitationResponse,
     FormElicitationRequest,
@@ -66,6 +67,7 @@ from acptui.ui.screens.dialogs import (
     TextInputScreen,
     method_description,
     next_select_value,
+    speed_option,
 )
 from acptui.ui.screens.elicitation import FormElicitationScreen, UrlElicitationScreen
 from acptui.ui.screens.log import LogScreen
@@ -274,6 +276,7 @@ class SessionScreen(Screen[None]):
         Binding("ctrl+r", "resume_session", "Resume"),
         Binding("ctrl+o", "options", "Options"),
         Binding("shift+tab", "next_mode", "Mode", show=False),
+        Binding("alt+f", "toggle_speed", "Fast mode", show=False),
         Binding("ctrl+d", "toggle_diff", "Diff view", show=False),
         Binding("ctrl+f", "fork_session", "Fork", show=False),
         Binding("ctrl+l", "show_log", "Log"),
@@ -1319,6 +1322,22 @@ class SessionScreen(Screen[None]):
             self.notify("The agent has no mode option", timeout=2)
             return
         self.spawn(self.set_config(option.config_id, next_select_value(option)))
+
+    def action_toggle_speed(self) -> None:
+        """Toggle the agent's fast mode, or move its speed option to the next value."""
+        state = self.state
+        if state is None:
+            return
+        option = speed_option(state.config_options)
+        if option is None:
+            self.notify("The agent has no speed option", timeout=2)
+            return
+        value = (
+            not option.current_value
+            if isinstance(option, BooleanSessionConfigOption)
+            else next_select_value(option)
+        )
+        self.spawn(self.set_config(option.config_id, value))
 
     def action_toggle_diff(self) -> None:
         """Cycle the diff view: unified, split, auto."""

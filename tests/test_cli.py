@@ -38,6 +38,7 @@ def test_options_command(capsys: pytest.CaptureFixture[str], workdir: Path) -> N
     out = capsys.readouterr().out
     assert "mode = ask  (ask, auto)" in out
     assert "thinking = true  (true, false)" in out
+    assert "fast = false  (true, false)" in out
     assert "/tour" in out
 
 
