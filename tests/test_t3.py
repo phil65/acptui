@@ -1,7 +1,5 @@
 """Tests for the T3 Code Telegram-like TUI (`acptui.t3`)."""
 
-from __future__ import annotations
-
 import asyncio
 from typing import TYPE_CHECKING
 

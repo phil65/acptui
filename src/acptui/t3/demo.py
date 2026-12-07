@@ -1,7 +1,5 @@
 """Scripted in-memory T3 backend for ``t3tui --demo`` and automated UI tests."""
 
-from __future__ import annotations
-
 import asyncio
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING

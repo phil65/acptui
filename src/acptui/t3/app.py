@@ -1,7 +1,5 @@
 """Main Telegram-like Textual application for T3 Code environments."""
 
-from __future__ import annotations
-
 import asyncio
 from contextlib import suppress
 from typing import TYPE_CHECKING, ClassVar

@@ -1,7 +1,5 @@
 """CLI entry point for ``t3tui`` (and ``acptui t3``)."""
 
-from __future__ import annotations
-
 import argparse
 import asyncio
 import os

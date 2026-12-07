@@ -1,11 +1,10 @@
 """Right-hand chat pane: thread header, streaming timeline, inline approvals, composer."""
 
-from __future__ import annotations
-
 from typing import TYPE_CHECKING, cast
 
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.content import Content
+from textual.events import Key  # noqa: TC002  # Textual reads handler annotations at runtime
 from textual.message import Message
 from textual.widgets import Button, Collapsible, Static, TextArea
 
@@ -15,7 +14,6 @@ from acptui.ui.markdown import AgentMarkdown
 if TYPE_CHECKING:
     from pyt3client.native import ApprovalDecision, ThreadShell, TurnItem
     from textual.app import ComposeResult
-    from textual.events import Key
 
     from acptui.t3.state import ThreadTimelineState
 

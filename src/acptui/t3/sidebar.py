@@ -1,7 +1,5 @@
 """Telegram-like thread list sidebar for T3 Code environments."""
 
-from __future__ import annotations
-
 from typing import TYPE_CHECKING
 
 from textual.containers import Horizontal, Vertical

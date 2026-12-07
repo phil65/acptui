@@ -1,7 +1,5 @@
 """Protocol-level state for the T3 Code TUI (no Textual imports, testable alone)."""
 
-from __future__ import annotations
-
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal, Protocol
 
