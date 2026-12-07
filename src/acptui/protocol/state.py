@@ -67,6 +67,7 @@ if TYPE_CHECKING:
         Cost,
         CursorAnchor,
         Error,
+        PromptDelivery,
         PromptSuggestion,
         SessionConfigOption,
         SessionUpdate,
@@ -115,6 +116,8 @@ class MessageEntry:
     """For ``session`` messages: the sending session."""
     recipient_session_id: str | None = None
     """For ``session`` messages: the receiving session."""
+    delivery: PromptDelivery | None = None
+    """For a user message sent while the agent was working: ``steer`` or ``queue``."""
 
     @property
     def text(self) -> str:
@@ -313,7 +316,15 @@ class TerminalChanged:
 
 
 SessionField = Literal[
-    "activity", "commands", "config", "usage", "title", "replay", "suggestions", "cursors"
+    "activity",
+    "commands",
+    "config",
+    "usage",
+    "title",
+    "replay",
+    "suggestions",
+    "cursors",
+    "pending",
 ]
 
 
@@ -364,6 +375,11 @@ class SessionState:
     parent_id: str | None = None
     """For a subagent session: the session that owns it."""
     replaying: bool = False
+    pending: list[MessageEntry] = field(default_factory=list)
+    """User messages sent with a ``delivery`` the agent has not inserted yet, oldest first.
+
+    They are not in :attr:`entries`: each joins the timeline where the agent inserts it.
+    """
     _messages: dict[tuple[MessageRole, str], MessageEntry] = field(default_factory=dict)
     _compactions: dict[str, CompactionEntry] = field(default_factory=dict)
 
@@ -432,11 +448,37 @@ class SessionState:
         self.entries.append(entry)
         return [EntryAdded(entry)]
 
-    def acknowledge_user_message(self, entry: MessageEntry, message_id: str) -> None:
-        """Record the ID the agent gave a local user message (``session/prompt`` result)."""
-        if entry.message_id is None and ("user", message_id) not in self._messages:
-            entry.message_id = message_id
-            self._messages["user", message_id] = entry
+    def add_pending_user_message(
+        self, blocks: Sequence[ContentBlock], delivery: PromptDelivery
+    ) -> tuple[MessageEntry, list[Change]]:
+        """Hold a prompt sent with ``delivery`` until the agent inserts it."""
+        entry = MessageEntry("user", None, list(blocks), delivery=delivery)
+        self.pending.append(entry)
+        return entry, [SessionChanged("pending")]
+
+    def withdraw_pending(self, entry: MessageEntry) -> list[Change]:
+        """Forget a pending message (withdrawn, or rejected by the agent)."""
+        if entry not in self.pending:
+            return []
+        self.pending.remove(entry)
+        return [SessionChanged("pending")]
+
+    def acknowledge_user_message(self, entry: MessageEntry, message_id: str) -> list[Change]:
+        """Record the ID the agent gave a local user message (``session/prompt`` result).
+
+        A pending message joins the timeline here, unless its ``user_message`` came first.
+        """
+        if entry.message_id is not None:
+            return []
+        if ("user", message_id) in self._messages:  # Reported for another local message
+            return self.withdraw_pending(entry)
+        entry.message_id = message_id
+        self._messages["user", message_id] = entry
+        if entry not in self.pending:
+            return []
+        self.pending.remove(entry)
+        self.entries.append(entry)
+        return [EntryAdded(entry), SessionChanged("pending")]
 
     def add_shell_command(self, command: ShellCommand) -> list[Change]:
         """Show a command the user runs in shell mode."""
@@ -452,8 +494,15 @@ class SessionState:
 
     # --- Updates ------------------------------------------------------------------
 
-    def apply(self, update: SessionUpdate) -> list[Change]:  # noqa: PLR0911
+    def apply(self, update: SessionUpdate) -> list[Change]:
         """Apply one ``session/update``; returns what changed."""
+        pending = len(self.pending)
+        changes = self._apply(update)
+        if len(self.pending) != pending:
+            changes.append(SessionChanged("pending"))
+        return changes
+
+    def _apply(self, update: SessionUpdate) -> list[Change]:  # noqa: PLR0911
         match update:
             case UserMessageChunk() | AgentMessageChunk() | AgentThoughtChunk():
                 return self._message_chunk(update)
@@ -586,28 +635,38 @@ class SessionState:
         self.commands = list(commands)
         return [SessionChanged("commands")]
 
-    def _message_entry(self, role: MessageRole, message_id: str) -> tuple[MessageEntry, bool]:
+    def _message_entry(
+        self, role: MessageRole, message_id: str, text: str = ""
+    ) -> tuple[MessageEntry, bool]:
         """The message with this ID, creating it if needed; also whether it is new.
 
         A user message the agent reports first (before ``session/prompt`` returned)
-        adopts the oldest local user message still waiting for its ID.
+        adopts a local user message still waiting for its ID: the first whose text starts
+        with ``text`` (the reported text so far), else the oldest one in the timeline. A
+        pending (steer / queue) message is only adopted by its text, since the agent may
+        insert those in another order; it then joins the timeline (reported as new).
         """
         if (entry := self._messages.get((role, message_id))) is not None:
             return entry, False
         if role == "user" and not self.replaying:
-            pending = next(
-                (
-                    e
-                    for e in self.entries
-                    if isinstance(e, MessageEntry) and e.role == "user" and e.message_id is None
-                ),
-                None,
-            )
-            if pending is not None:
-                pending.message_id = message_id
-                pending.blocks.clear()
-                self._messages[role, message_id] = pending
-                return pending, False
+            local = [
+                e
+                for e in self.entries
+                if isinstance(e, MessageEntry) and e.role == "user" and e.message_id is None
+            ]
+            candidates = [*local, *sorted(self.pending, key=lambda e: e.delivery != "steer")]
+            adopted = next((e for e in candidates if e.text.startswith(text)), None)
+            if adopted is None and local:
+                adopted = local[0]
+            if adopted is not None:
+                adopted.message_id = message_id
+                adopted.blocks.clear()
+                self._messages[role, message_id] = adopted
+                if adopted not in self.pending:
+                    return adopted, False
+                self.pending.remove(adopted)
+                self.entries.append(adopted)
+                return adopted, True
         entry = MessageEntry(role, message_id)
         self._messages[role, message_id] = entry
         self.entries.append(entry)
@@ -623,7 +682,8 @@ class SessionState:
             if isinstance(update, AgentMessageChunk)
             else "thought"
         )
-        entry, created = self._message_entry(role, update.message_id)
+        text = update.content.text if isinstance(update.content, TextContent) else ""
+        entry, created = self._message_entry(role, update.message_id, text)
         replaced = not created and role == "user" and not entry.blocks
         entry.blocks.append(update.content)
         if created:
@@ -640,7 +700,8 @@ class SessionState:
             if isinstance(update, AgentMessage)
             else "thought"
         )
-        entry, created = self._message_entry(role, update.message_id)
+        content = update.content if is_set(update.content) else None
+        entry, created = self._message_entry(role, update.message_id, blocks_text(content or ()))
         if is_set(update.content):
             entry.blocks = list(update.content or ())
         return [EntryAdded(entry) if created else EntryChanged(entry)]

@@ -90,6 +90,7 @@ if TYPE_CHECKING:
         CompleteElicitationNotification,
         CreateElicitationRequest,
         CreateElicitationResponse,
+        PromptDelivery,
         RequestPermissionRequest,
         RequestPermissionResponse,
         SessionConfigOption,
@@ -100,6 +101,7 @@ if TYPE_CHECKING:
     from textual.app import ComposeResult
     from textual.screen import ModalScreen
     from textual.timer import Timer
+    from textual.worker import Worker
 
     from acptui.config import AgentSpec, DiffViewMode, SidebarMode, ToolExpand
     from acptui.history import History
@@ -119,6 +121,8 @@ ACTIVITIES: dict[str, SessionActivity] = {
 }
 STDERR_TAIL = 12
 MIN_COLUMN = 40
+REQUEST_CANCELLED = -32800
+"""JSON-RPC error of a request withdrawn with ``$/cancel_request``."""
 
 
 @dataclass(frozen=True)
@@ -243,6 +247,8 @@ class SessionScreen(Screen[None]):
         #prompt-area { height: auto; }
         #shell-context { height: auto; padding: 0 1; color: $text-muted; display: none; }
         #shell-context.-pending { display: block; }
+        #pending-prompts { height: auto; padding: 0 1; color: $text-muted; display: none; }
+        #pending-prompts.-pending { display: block; }
     }
     SessionScreen.-sidebar-open #conversation PlanView {
         border: none;
@@ -273,6 +279,7 @@ class SessionScreen(Screen[None]):
         Binding("ctrl+l", "show_log", "Log"),
         Binding("ctrl+b", "toggle_sidebar", "Sidebar"),
         Binding("ctrl+g", "drop_shell_context", "Drop shell output", show=False),
+        Binding("alt+z", "withdraw_prompt", "Withdraw"),
         Binding("f1", "help", "Help"),
         Binding("f2", "rename_session", "Rename", show=False),
         Binding("f5", "restart", "Restart", show=False),
@@ -312,6 +319,8 @@ class SessionScreen(Screen[None]):
         self.shell_context: list[ShellCommand] = []
         """Finished shell commands, sent to the agent with the next prompt."""
         self._shell_entries: dict[ShellCommand, tuple[SessionState, ShellEntry]] = {}
+        self._pending_sends: dict[MessageEntry, Worker[None]] = {}
+        """The ``session/prompt`` calls of pending (steer / queue) messages."""
         self.agent_log = agent_log
         self.diff_mode: DiffViewMode = diff_mode
         self.expand_thoughts = expand_thoughts
@@ -438,6 +447,7 @@ class SessionScreen(Screen[None]):
         prompt.completion_list = completion_list
         with Vertical(id="prompt-area"):
             yield completion_list
+            yield Static("", id="pending-prompts")
             yield Static("", id="shell-context")
             yield prompt
             yield StatusBar()
@@ -592,6 +602,7 @@ class SessionScreen(Screen[None]):
             self.conversation.push(state.set_commands(commands))
             self.prompt.commands = [*state.commands, *CLIENT_COMMANDS]
         self.status.refresh_status()
+        self._update_pending()
         self.remember(state)
         return state
 
@@ -885,6 +896,8 @@ class SessionScreen(Screen[None]):
             self.prompt.commands = [*state.commands, *CLIENT_COMMANDS]
         if message.field == "suggestions":
             self._show_suggestion()
+        if message.field in {"activity", "pending"}:
+            self._update_pending()
         self.status.refresh_status()
 
     def _show_suggestion(self) -> None:
@@ -924,14 +937,32 @@ class SessionScreen(Screen[None]):
         blocks.extend(shell_block(command, options) for command in self.shell_context)
         self.shell_context.clear()
         self._update_shell_context()
+        self.prompt.load_text("")
+        self.prompt.suggestion = ""
+        delivery = self._delivery(state, queue=message.queue)
+        if delivery is not None:
+            entry, changes = state.add_pending_user_message(blocks, delivery)
+            self.conversation.push(changes)
+            self._pending_sends[entry] = self.run_worker(
+                self._send_prompt(state, entry, delivery), group="rpc", exit_on_error=False
+            )
+            return
         changes = state.add_local_user_message(blocks)
         entry = changes[0].entry if changes and isinstance(changes[0], EntryAdded) else None
         self.conversation.push(changes)
-        self.prompt.load_text("")
-        self.prompt.suggestion = ""
         self.conversation.anchor()
         if isinstance(entry, MessageEntry):
             self.run_worker(self._send_prompt(state, entry), group="rpc", exit_on_error=False)
+
+    def _delivery(self, state: SessionState, *, queue: bool) -> PromptDelivery | None:
+        """How a prompt goes while the agent works: ``tab`` queues, ``enter`` steers.
+
+        ``None`` (no ``delivery``: the agent's own behaviour) when the agent is idle or
+        does not advertise the value.
+        """
+        deliveries = self.connection.deliveries if self.connection is not None else frozenset()
+        wanted: PromptDelivery = "queue" if queue else "steer"
+        return wanted if state.running and wanted in deliveries else None
 
     def client_command(self, name: str, argument: str = "") -> None:
         """Run one of acptui's own slash commands (see :data:`CLIENT_COMMANDS`)."""
@@ -981,16 +1012,80 @@ class SessionScreen(Screen[None]):
         self.app.copy_to_clipboard(text)
         self.notify(f"{path} (copied)", title="Conversation exported", markup=False)
 
-    async def _send_prompt(self, state: SessionState, entry: MessageEntry) -> None:
+    async def _send_prompt(
+        self, state: SessionState, entry: MessageEntry, delivery: PromptDelivery | None = None
+    ) -> None:
         connection = self._connection()
+        blocks = list(entry.blocks)  # adopting the agent's user message replaces them
         try:
-            response = await connection.prompt(state.session_id, entry.blocks)
+            response = await connection.prompt(state.session_id, blocks, delivery)
         except (RequestError, ConnectionError) as exc:
-            self.conversation.push(
-                state.add_notice("error", "The agent rejected the prompt", str(exc))
-            )
+            changes = state.withdraw_pending(entry)
+            if not (isinstance(exc, RequestError) and exc.code == REQUEST_CANCELLED):
+                changes += state.add_notice("error", "The agent rejected the prompt", str(exc))
+            self._push(state, changes)
             return
-        state.acknowledge_user_message(entry, response.message_id)
+        finally:
+            self._pending_sends.pop(entry, None)
+        self._push(state, state.acknowledge_user_message(entry, response.message_id))
+
+    def _push(self, state: SessionState, changes: list[Change]) -> None:
+        """Render changes of ``state`` if it is the shown session."""
+        if state is self.state:
+            self.conversation.push(changes)
+
+    def _update_pending(self) -> None:
+        """The messages waiting for the agent (above the prompt), and the prompt's hint."""
+        state = self.state
+        deliveries = self.connection.deliveries if self.connection is not None else frozenset()
+        running = state is not None and state.running
+        self.prompt.queue_available = running and "queue" in deliveries
+        hints = []
+        if running and "steer" in deliveries:
+            hints.append("enter: steer")
+        if running and "queue" in deliveries:
+            hints.append("tab: queue")
+        self.prompt.busy_hint = ", ".join(hints)
+        label = self.query_one("#pending-prompts", Static)
+        pending = state.pending if state is not None else []
+        label.set_class(bool(pending), "-pending")
+        lines = [
+            Content.assemble(
+                (
+                    "steer, waiting for a safe point: "
+                    if entry.delivery == "steer"
+                    else "queued for the next turn: ",
+                    "italic",
+                ),
+                (entry.text.strip().splitlines()[0] if entry.text.strip() else "(attachments)"),
+            )
+            for entry in pending
+        ]
+        if pending:
+            lines.append(Content.styled("alt+z: withdraw the last one", "dim"))
+        label.update(Content("\n").join(lines))
+        self.refresh_bindings()
+
+    def action_withdraw_prompt(self) -> None:
+        """Withdraw the newest pending message (its text goes back to an empty prompt)."""
+        state = self.state
+        if state is None or not state.pending:
+            self.notify("No message waiting", timeout=2)
+            return
+        entry = state.pending[-1]
+        text = entry.text
+        worker = self._pending_sends.pop(entry, None)
+        if worker is not None:
+            worker.cancel()  # aclientp sends $/cancel_request for the call
+        self.conversation.push(state.withdraw_pending(entry))
+        if not self.prompt.text.strip() and text:
+            self.prompt.load_text(text)
+            self.prompt.move_cursor(self.prompt.document.end)
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        if action == "withdraw_prompt":
+            return self.state is not None and bool(self.state.pending)
+        return True
 
     # --- Shell mode -----------------------------------------------------------------
 
@@ -1251,6 +1346,7 @@ class SessionScreen(Screen[None]):
         self.state = None
         self.status.state = None
         self.conversation.show(None)
+        self._update_pending()
         self.start_agent()
 
     def action_block_cursor(self, step: int) -> None:

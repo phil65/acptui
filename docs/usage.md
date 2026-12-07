@@ -63,6 +63,14 @@ syntax highlighted) and live terminals. `tab` moves the focus into the
 conversation: `enter` on a tool call toggles its details, `r` shows its raw input
 and output, `x` cancels it (if the agent allows it).
 
+While the agent works, a message can steer the running turn (`enter`) or wait for
+the next one (`tab`), if the agent supports it (`session.prompt.delivery`). Until the
+agent inserts it, the message waits above the prompt ("steer, waiting for a safe
+point" / "queued for the next turn"); `alt+z` withdraws the newest one. `escape`
+stops the turn but not the waiting messages: they go next. Agents without the
+capability get the message as before (without `delivery`), and `tab` keeps moving the
+focus.
+
 The status line shows the agent, the session title, whether the agent is working,
 the account, background work, mode and model, the context window and the cost.
 
@@ -76,7 +84,10 @@ the account, background work, mode and model, the context window and the cost.
 | `@` | Complete a path; the file is attached to the prompt |
 | `tab` (empty prompt) | Take the agent's suggested next prompt |
 | `up` / `down` | Prompt history (kept across sessions; `history = false` turns that off) |
-| `escape` | Cancel the turn |
+| `escape` | Cancel the turn (messages waiting to be inserted still go next) |
+| `enter` (agent working) | Steer: the agent takes the message in at its next safe point, in the same turn |
+| `tab` (agent working, text in the prompt) | Queue: the message waits for the turn to end and starts the next one |
+| `alt+z` | Withdraw the newest waiting message (its text goes back to an empty prompt) |
 | `shift+tab` | Next mode |
 | `ctrl+o` | Session options: mode, model, thought level, ... |
 | `ctrl+n` | New session |

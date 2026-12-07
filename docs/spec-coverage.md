@@ -40,6 +40,7 @@ Abbreviations: `conn` = `protocol/connection.py` (`AgentConnection`), `state` =
 | --- | --- | --- |
 | `session.prompt.image` / `audio` / `embeddedContext` | `@file` attachments as image / audio / embedded resource blocks (`protocol/prompt.py`) | `test_prompt.py` (all) |
 | `session.prompt.skill` | `skill` blocks | SC `test_skill_prompt` |
+| `session.prompt.delivery.steer` / `queue` (unstable, RFD #1261) | `enter` steers and `tab` queues while the agent works; only advertised values are sent (`conn.deliveries`) | `test_delivery.py` (all) |
 | `session.mcp.stdio` / `http` / `acp` | Which configured MCP servers are sent (`conn._setup_fields`) | SC `test_session_setup_is_sent`; AS `test_session_setup_from_settings` |
 | `session.additionalDirectories` | `--add-dir`, `additional_directories` | same |
 | `session.systemPrompt` (+ `mode.override`) | `--system-prompt`, `system_prompt[_mode]` (override falls back to append) | same |
@@ -68,6 +69,7 @@ Abbreviations: `conn` = `protocol/connection.py` (`AgentConnection`), `state` =
 | `session/set_title` | `f2` | SC `test_session_management`; AS `test_fork_rename_and_session_list` |
 | `session/set_config_option` (`id` and `boolean`) | `ConfigScreen` (`ctrl+o`), `shift+tab`, palette | C `test_config_options_and_mode`; A `test_options_mode_and_palette` |
 | `session/prompt` (with idempotency key) | `conn.prompt`, `session.on_prompt_input_submitted` | A `test_echo_with_attachment_and_history` |
+| `session/prompt` with `delivery` (steer / queue); withdrawing with `$/cancel_request` | Pending messages above the prompt (`SessionState.pending`), joining the timeline on the response or the `user_message` (by `messageId`, adopted by text); `alt+z` cancels the call | `test_delivery.py::test_steer_queue_and_withdraw`, `test_enter_steers_tab_queues_alt_z_withdraws` |
 | `session/cancel` | `escape` | C `test_cancel_and_failures`; A `test_cancel_turn` |
 | `tool_call/cancel` | `x` on a tool call that allows it | SC `test_cancel_a_tool_call`; AS `test_command_permission_and_cancel_tool` |
 | `terminal/cancel` | Cancel button of a running terminal that allows it | SC `test_cancel_a_terminal` |

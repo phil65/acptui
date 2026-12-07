@@ -107,7 +107,8 @@ uv run acptui run demo        # try it
 
 | Spec | URL | Targets | Code | Update check |
 |---|---|---|---|---|
-| Agent Client Protocol v2 (draft) | https://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v2.0.0-beta.4 | via `aclientp>=0.6.0`, which pins `schema-v2.0.0-beta.4` (aclientp `schema/v2/VERSION`); `InitializeRequest(protocol_version=2)` | `src/acptui/protocol/` | `python -m aclientp.schema_reference --protocol 2 latest` (in aclientp), aclientp releases |
+| Agent Client Protocol v2 (draft) | https://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v2.0.0-beta.4 | via `aclientp>=0.14.0`, which pins `schema-v2.0.0-beta.4` (aclientp `schema/v2/VERSION`); `InitializeRequest(protocol_version=2)` | `src/acptui/protocol/` | `python -m aclientp.schema_reference --protocol 2 latest` (in aclientp), aclientp releases |
+| ACP prompt delivery: steer and queue (RFD, unstable) | https://github.com/agentclientprotocol/agent-client-protocol/pull/1261 (`docs/rfds/v2/prompt-delivery.mdx`) | revision 2026-10-24, via `aclientp>=0.14.0` (`PromptRequest.delivery`, `PromptCapabilities.delivery`) | `protocol/connection.py` `deliveries` / `prompt`, `protocol/state.py` `pending`, `ui/screens/session.py`, `demo.py` | the PR's RFD file |
 | ACP Streamable HTTP & WebSocket transport (RFD, experimental) | https://agentclientprotocol.com/rfds/streamable-http-websocket-transport | via aclientp (`aclientp.ws_transport`) | `src/acptui/protocol/connection.py`, `src/acptui/serve.py` | same URL |
 | Terminal desktop notifications (OSC 777 / OSC 9 / OSC 99) | https://sw.kovidgoyal.net/kitty/desktop-notifications/ | unpinned (OSC 99 per kitty; OSC 9 / 777 are de-facto conventions without a spec) | `src/acptui/notify.py` | n/a |
 

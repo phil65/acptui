@@ -85,6 +85,9 @@ from aclientp.schema.v2 import (
     PlanUpdate,
     PromptAudioCapabilities,
     PromptCapabilities,
+    PromptDeliveryCapabilities,
+    PromptDeliveryQueueCapabilities,
+    PromptDeliverySteerCapabilities,
     PromptEmbeddedContextCapabilities,
     PromptImageCapabilities,
     PromptRequest,
@@ -232,6 +235,16 @@ def _delay() -> float:
     return float(os.environ.get("ACPTUI_DEMO_DELAY", "0.02"))
 
 
+@dataclass(eq=False)
+class PendingPrompt:
+    """A prompt sent while the agent works; ``inserted`` gets its message ID."""
+
+    prompt: list[ContentBlock]
+    inserted: asyncio.Future[str] = field(
+        default_factory=lambda: asyncio.get_running_loop().create_future()
+    )
+
+
 @dataclass
 class DemoSession:
     """A session of the demo agent."""
@@ -253,6 +266,15 @@ class DemoSession:
     cursors: dict[str, int] = field(default_factory=dict)
     """Fork points: cursor ID -> length of the history before it."""
     cancelled_tools: set[str] = field(default_factory=set)
+    steers: list[PendingPrompt] = field(default_factory=list)
+    """Prompts sent with ``delivery: steer``, waiting for a safe point."""
+    queued: list[PendingPrompt] = field(default_factory=list)
+    """Prompts sent with ``delivery: queue``, waiting for the turn to end."""
+
+    @property
+    def busy(self) -> bool:
+        """Whether a turn is running."""
+        return self.turn is not None and not self.turn.done()
 
     def apply_initial(self, option: InitialSessionConfigOption) -> None:
         """Apply an initial config option value; unknown ones are ignored (as the spec says)."""
@@ -362,6 +384,9 @@ class DemoAgent(Agent):
             audio=PromptAudioCapabilities(),
             embedded_context=PromptEmbeddedContextCapabilities(),
             skill=PromptSkillCapabilities(),
+            delivery=PromptDeliveryCapabilities(
+                steer=PromptDeliverySteerCapabilities(), queue=PromptDeliveryQueueCapabilities()
+            ),
         )
         session = SessionCapabilities(
             prompt=prompt,
@@ -620,19 +645,65 @@ class DemoAgent(Agent):
 
     async def prompt(self, params: PromptRequest) -> PromptResponse:
         session = self._session(params.session_id)
-        if session.turn is not None and not session.turn.done():
+        delivery = params.delivery if is_set(params.delivery) else None
+        if session.busy and delivery is None:
             raise RequestError.invalid_request({"details": "a turn is already running"})
+        if not session.busy:  # An idle session takes any prompt as a normal one
+            message_id = await self._insert(session, params.prompt)
+            await self._start_turn(session, params.prompt)
+            return PromptResponse(message_id=message_id)
+        # Steer: inserted at the next safe point (between streamed words); queue: when
+        # the turn ended. Withdrawn ($/cancel_request) while waiting: never inserted.
+        pending = PendingPrompt(list(params.prompt))
+        waiting = session.steers if delivery == "steer" else session.queued
+        waiting.append(pending)
+        try:
+            message_id = await asyncio.shield(pending.inserted)
+        except asyncio.CancelledError:  # Withdrawn; inserted just before: answer anyway
+            if not pending.inserted.done():
+                raise
+            message_id = pending.inserted.result()
+        finally:
+            if pending in waiting:
+                waiting.remove(pending)
+        return PromptResponse(message_id=message_id)
+
+    async def _insert(self, session: DemoSession, prompt: Sequence[ContentBlock]) -> str:
         message_id = f"user-{uuid.uuid4()}"
-        await self._send(session, UserMessage(message_id=message_id, content=list(params.prompt)))
-        text = "".join(b.text for b in params.prompt if isinstance(b, TextContent)).strip()
-        skill = next((b.name for b in params.prompt if isinstance(b, SkillReference)), None)
+        await self._send(session, UserMessage(message_id=message_id, content=list(prompt)))
+        return message_id
+
+    async def _insert_pending(self, session: DemoSession, waiting: list[PendingPrompt]) -> None:
+        """Insert waiting prompts in order (their ``session/prompt`` calls then return)."""
+        for pending in list(waiting):
+            for held in (waiting, session.steers, session.queued):
+                if pending in held:
+                    held.remove(pending)
+            message_id = await self._insert(session, pending.prompt)
+            pending.inserted.set_result(message_id)
+
+    async def _start_turn(self, session: DemoSession, prompt: Sequence[ContentBlock]) -> None:
+        text = "".join(b.text for b in prompt if isinstance(b, TextContent)).strip()
+        skill = next((b.name for b in prompt if isinstance(b, SkillReference)), None)
         if session.title is None:
             session.title = text[:60] or "Demo session"
             await self._send(session, SessionInfoUpdate(title=session.title))
         await self._send(session, RunningStateSessionUpdate())
         script = f"/skill {skill}" if skill else text
-        session.turn = asyncio.create_task(self._turn(session, script, params.prompt))
-        return PromptResponse(message_id=message_id)
+        session.turn = asyncio.create_task(self._turn(session, script, prompt))
+
+    async def _next_turn(self, session: DemoSession) -> None:
+        """After a turn: waiting steers start the next turn together, then each queued one."""
+        if session.steers:
+            prompt = [block for pending in session.steers for block in pending.prompt]
+            await self._insert_pending(session, session.steers)
+        elif session.queued:
+            first = session.queued[0]
+            prompt = first.prompt
+            await self._insert_pending(session, [first])
+        else:
+            return
+        await self._start_turn(session, prompt)
 
     async def _turn(self, session: DemoSession, text: str, prompt: Sequence[ContentBlock]) -> None:
         try:
@@ -698,6 +769,7 @@ class DemoAgent(Agent):
             )
         except asyncio.CancelledError:
             await self._send(session, IdleStateSessionUpdate(stop_reason="cancelled"))
+        await self._next_turn(session)
 
     async def _mark_cursor(self, session: DemoSession) -> None:
         """Offer a fork point after the last agent message of the turn."""
@@ -858,6 +930,15 @@ class DemoAgent(Agent):
         message_id = f"{kind}-{uuid.uuid4()}"
         words = text.split(" ")
         for index, word in enumerate(words):
+            if session.steers and kind == "message":  # A safe point: take steers in
+                steered = " / ".join(
+                    "".join(b.text for b in p.prompt if isinstance(b, TextContent)).strip()
+                    for p in session.steers
+                )
+                await self._insert_pending(session, session.steers)
+                message_id = f"{kind}-{uuid.uuid4()}"  # The answer goes on after them
+                note = TextContent(text=f"(steered: {steered}) ")
+                await self._send(session, AgentMessageChunk(message_id=message_id, content=note))
             chunk = TextContent(text=word if index == len(words) - 1 else word + " ")
             update: SessionUpdate = (
                 AgentThoughtChunk(message_id=message_id, content=chunk)

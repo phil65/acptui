@@ -48,6 +48,7 @@ from aclientp.schema.v2 import (
     McpServerStdio,
     NewSessionRequest,
     NewSessionResponse,
+    PromptDelivery,
     PromptRequest,
     PromptResponse,
     PromptSuggestionsCapabilities,
@@ -428,6 +429,12 @@ class AgentConnection:
         return self.supports("session.prompt.skill")
 
     @property
+    def deliveries(self) -> frozenset[PromptDelivery]:
+        """The ``delivery`` values of ``session/prompt`` the agent advertises (steer, queue)."""
+        values: tuple[PromptDelivery, ...] = ("steer", "queue")
+        return frozenset(v for v in values if self.supports(f"session.prompt.delivery.{v}"))
+
+    @property
     def supports_additional_directories(self) -> bool:
         """``additionalDirectories`` on session setup."""
         return self.supports("session.additionalDirectories")
@@ -583,14 +590,33 @@ class AgentConnection:
         request = SetSessionTitleRequest(session_id=session_id, title=title)
         return (await self.connection.set_session_title(request)).title
 
-    async def prompt(self, session_id: str, blocks: Sequence[ContentBlock]) -> PromptResponse:
+    async def prompt(
+        self,
+        session_id: str,
+        blocks: Sequence[ContentBlock],
+        delivery: PromptDelivery | None = None,
+    ) -> PromptResponse:
         """Send a user message; returns once the agent inserted it.
 
         Each call gets a fresh idempotency key, so a retried request is not inserted twice.
+        ``delivery`` (``steer`` / ``queue``, only values in :attr:`deliveries`) says what
+        happens to a message sent while the agent is working; a ``queue`` message may wait
+        for the whole turn. Cancelling the call withdraws a message not inserted yet
+        (``$/cancel_request``).
+
+        Raises:
+            ValueError: ``delivery`` is a value the agent did not advertise.
         """
+        if delivery is not None and delivery not in self.deliveries:
+            msg = f"The agent does not support delivery {delivery!r}"
+            raise ValueError(msg)
         request = PromptRequest(
-            session_id=session_id, prompt=blocks, idempotency_key=str(uuid.uuid4())
+            session_id=session_id,
+            prompt=blocks,
+            idempotency_key=str(uuid.uuid4()),
         )
+        if delivery is not None:  # omitted otherwise: the agent's own behaviour
+            request.delivery = delivery
         return await self.connection.prompt(request)
 
     async def cancel(self, session_id: str) -> None:

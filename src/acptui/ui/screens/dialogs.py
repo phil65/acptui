@@ -698,7 +698,9 @@ A terminal UI for AI coding agents speaking **ACP v2**.
 | `/` at the start | Complete the agent's commands |
 | `@` | Complete a file path (attached to the prompt) |
 | `up` / `down` | Prompt history |
-| `escape` | Cancel the running turn |
+| `escape` | Cancel the running turn (waiting messages still go next) |
+| `enter` / `tab` (agent working) | Steer the turn / queue for the next one (if supported) |
+| `alt+z` | Withdraw the newest waiting (steer / queued) message |
 | `shift+tab` | Next mode (if the agent has a mode option) |
 | `ctrl+o` | Session options: mode, model, ... |
 | `ctrl+n` | New session |

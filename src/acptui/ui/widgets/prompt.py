@@ -105,12 +105,16 @@ class PromptInput(TextArea):
     ]
 
     class Submitted(Message):
-        """The user sent the prompt (``shell``: a command for shell mode)."""
+        """The user sent the prompt (``shell``: a command for shell mode).
 
-        def __init__(self, text: str, *, shell: bool = False) -> None:
+        ``queue``: sent with ``tab`` while the agent works, to wait for the next turn.
+        """
+
+        def __init__(self, text: str, *, shell: bool = False, queue: bool = False) -> None:
             super().__init__()
             self.text = text
             self.shell = shell
+            self.queue = queue
 
     class InterruptShell(Message):
         """``ctrl+c`` in shell mode: interrupt the running command."""
@@ -136,6 +140,9 @@ class PromptInput(TextArea):
         self.completion_list: CompletionList | None = None
         self._default_placeholder = str(self.placeholder)
         self._suggestion = ""
+        self._busy_hint = ""
+        self.queue_available = False
+        """Whether ``tab`` queues the prompt (the agent is working and can queue)."""
 
     @property
     def suggestion(self) -> str:
@@ -147,9 +154,22 @@ class PromptInput(TextArea):
         self._suggestion = text
         self._update_placeholder()
 
+    @property
+    def busy_hint(self) -> str:
+        """Keys for sending while the agent works (``enter: steer, tab: queue``), or empty."""
+        return self._busy_hint
+
+    @busy_hint.setter
+    def busy_hint(self, text: str) -> None:
+        if text != self._busy_hint:
+            self._busy_hint = text
+            self._update_placeholder()
+
     def _update_placeholder(self) -> None:
         if self.shell_mode:
             self.placeholder = self.SHELL_PLACEHOLDER
+        elif self._busy_hint:
+            self.placeholder = f"Agent working  ({self._busy_hint})"
         elif self._suggestion:
             first_line = self._suggestion.splitlines()[0]
             self.placeholder = f"{first_line}  (tab: use suggestion)"
@@ -239,6 +259,13 @@ class PromptInput(TextArea):
                     return
                 self._submit()
                 return
+            case "tab" if (
+                self.queue_available and not popup and self.text.strip() and not self.shell_mode
+            ):
+                event.stop()
+                event.prevent_default()
+                self._submit(queue=True)
+                return
             case "tab" if not popup and not self.text and self._suggestion and not self.shell_mode:
                 event.stop()
                 event.prevent_default()
@@ -311,7 +338,7 @@ class PromptInput(TextArea):
         self.load_text(history[self._history_index])
         self.move_cursor(self.document.end)
 
-    def _submit(self) -> None:
+    def _submit(self, *, queue: bool = False) -> None:
         text = self.text.strip()
         if not text:
             return
@@ -321,4 +348,4 @@ class PromptInput(TextArea):
         self._history_index = None
         if self.completion_list is not None:
             self.completion_list.hide()
-        self.post_message(self.Submitted(text, shell=self.shell_mode))
+        self.post_message(self.Submitted(text, shell=self.shell_mode, queue=queue))
