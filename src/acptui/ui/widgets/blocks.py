@@ -522,7 +522,13 @@ class ToolCallView(Vertical):
     async def refresh_entry(self) -> None:
         """Update after the tool call changed (re-renders content only if it changed)."""
         self.query_one(ToolCallHeader).update(self._header())
-        key = (*(id(item) for item in self.entry.content), len(self.entry.locations))
+        entry = self.entry
+        key = (
+            *(id(item) for item in entry.content),
+            -1,  # separates the parts of the key
+            *(id(location) for location in entry.locations),
+            *((id(entry.raw_input), id(entry.raw_output)) if self.show_raw else ()),
+        )
         if key != self._content_key:
             self._content_key = key
             await self.rebuild()

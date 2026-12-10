@@ -92,3 +92,44 @@ async def test_old_blocks_are_pruned(demo_spec: AgentSpec, workdir: Path) -> Non
         assert screen.state is not None
         assert len(screen.state.entries) >= 6  # the session keeps everything
         assert "one" not in "".join(v.source for v in screen.query(AgentMessageView))
+
+
+async def test_the_raw_view_follows_later_raw_output() -> None:
+    """raw_output arriving after the raw view was opened is shown (it was skipped)."""
+    from aclientp.schema.v2 import ToolCallLocation, ToolCallUpdate
+    from textual.app import App
+
+    from acptui.protocol.state import SessionState
+
+    state = SessionState("s", "/")
+    state.apply_tool_call(
+        ToolCallUpdate(tool_call_id="t", title="Read", raw_input={"path": "a.py"})
+    )
+    entry = state.tool_calls["t"]
+    view = ToolCallView(entry, state, "unified", expand="always")
+
+    class ToolApp(App[None]):
+        def compose(self):
+            yield view
+
+    app = ToolApp()
+    async with app.run_test() as pilot:
+        await view.refresh_entry()
+        view.show_raw = True
+        await view.rebuild()
+        state.apply_tool_call(ToolCallUpdate(tool_call_id="t", raw_output={"lines": 3}))
+        await view.refresh_entry()
+        await pilot.pause()
+        text = " ".join(str(s.render()) for s in view.query(".tool-text"))
+        assert '"lines": 3' in text
+
+        location = ToolCallLocation(path="/a.py", line=7)
+        state.apply_tool_call(ToolCallUpdate(tool_call_id="t", locations=[location]))
+        await view.refresh_entry()
+        state.apply_tool_call(
+            ToolCallUpdate(tool_call_id="t", locations=[ToolCallLocation(path="/a.py", line=9)])
+        )
+        await view.refresh_entry()
+        await pilot.pause()
+        lines = " ".join(str(s.render()) for s in view.query(".tool-locations"))
+        assert "a.py:9" in lines
