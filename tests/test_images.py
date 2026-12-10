@@ -87,7 +87,7 @@ async def test_a_broken_image_shows_why(demo_spec: AgentSpec, workdir: Path) -> 
         screen = await connected(pilot, app)
         view = ImageView(base64.b64encode(b"nope").decode(), "image/png", uri="https://x/y.png")
         await screen.conversation.mount(view)
-        await pilot.pause()
+        await until(pilot, lambda: view.query(".image-caption"))  # composed (slow under xdist)
         caption = str(view.query_one(".image-caption").render())
         assert "https://x/y.png" in caption
         assert "cannot decode" in caption
