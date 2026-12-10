@@ -23,7 +23,12 @@ def _parser() -> argparse.ArgumentParser:
         epilog="Without a command, acptui shows the agent picker (or starts `default_agent`).",
     )
     parser.add_argument("--version", action="version", version=f"acptui {acptui.__version__}")
-    parser.add_argument("--cwd", type=Path, default=None, help="working directory of the session")
+    parser.add_argument(
+        "--cwd",
+        type=Path,
+        default=None,
+        help="working directory of the session (`connect`: may be a path on the agent's machine)",
+    )
     parser.add_argument(
         "--config", type=Path, default=None, help="config file (default: platform config dir)"
     )
@@ -101,6 +106,22 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _session_cwd(options: argparse.Namespace) -> Path:
+    """The session's working directory: a local one, or for ``connect`` the agent's.
+
+    A remote agent works on its own machine, so with ``connect`` an absolute ``--cwd`` that
+    doesn't exist here is a path over there, passed on as given.
+    """
+    if options.command == "connect" and options.cwd is not None and not options.cwd.is_dir():
+        if not options.cwd.is_absolute():
+            raise SystemExit(f"a remote working directory must be absolute: {options.cwd}")
+        return options.cwd
+    cwd = (options.cwd or Path.cwd()).resolve()
+    if not cwd.is_dir():
+        raise SystemExit(f"not a directory: {cwd}")
+    return cwd
+
+
 def _resolve_run(settings: Settings, agent: str, args: Sequence[str]) -> AgentSpec:
     if not args and (spec := settings.find_agent(agent)) is not None:
         return spec
@@ -136,9 +157,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         settings = load_settings(options.config)
     except ConfigError as exc:
         raise SystemExit(str(exc)) from exc
-    cwd: Path = (options.cwd or Path.cwd()).resolve()
-    if not cwd.is_dir():
-        raise SystemExit(f"not a directory: {cwd}")
+    cwd = _session_cwd(options)
 
     spec: AgentSpec | None = None
     resume: str | None = None

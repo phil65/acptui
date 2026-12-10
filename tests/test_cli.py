@@ -1,17 +1,14 @@
 """The command line."""
 
+import argparse
 import asyncio
+from pathlib import Path
 import subprocess
-from typing import TYPE_CHECKING
 
 import pytest
 
-from acptui.cli import main
+from acptui.cli import _session_cwd, main
 from acptui.setup import parse_option
-
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 def test_version(capsys: pytest.CaptureFixture[str]) -> None:
@@ -51,6 +48,20 @@ def test_bad_input(tmp_path: Path) -> None:
         main(["--cwd", str(tmp_path / "missing"), "agents"])
     with pytest.raises(SystemExit, match="KEY=VALUE"):
         main(["--config", str(tmp_path / "none.toml"), "-o", "novalue", "run", "demo"])
+
+
+def test_connect_takes_a_working_directory_on_the_agents_machine(tmp_path: Path) -> None:
+    remote = tmp_path / "only" / "on" / "the" / "server"
+
+    def cwd(command: str, path: Path | None) -> Path:
+        return _session_cwd(argparse.Namespace(command=command, cwd=path))
+
+    assert cwd("connect", remote) == remote  # passed on as given, not resolved here
+    assert cwd("connect", tmp_path) == tmp_path.resolve()
+    with pytest.raises(SystemExit, match="must be absolute"):
+        cwd("connect", Path("relative/dir"))
+    with pytest.raises(SystemExit, match="not a directory"):
+        cwd("run", remote)
 
 
 def test_registry_agents_take_no_arguments(tmp_path: Path) -> None:

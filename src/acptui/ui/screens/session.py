@@ -1155,6 +1155,10 @@ class SessionScreen(Screen[None]):
             self.notify("Shell mode needs a session (connecting…)", severity="warning")
             return
         self.prompt.load_text("")
+        if not self.cwd.is_dir():  # `connect --cwd`: a path on the agent's machine
+            detail = f"{self.cwd} is on the agent's machine; shell mode runs commands here."
+            self.conversation.push(state.add_notice("error", "No local shell", detail))
+            return
         if self.shell is None:
             self.shell = open_shell(self.cwd, on_output=self._on_shell_output)
         shell = self.shell
