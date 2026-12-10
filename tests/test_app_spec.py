@@ -455,3 +455,30 @@ async def test_screenshot_saves_text_and_svg(demo_spec: AgentSpec, workdir: Path
     assert text.strip()
     assert text == app.clipboard
     assert (workdir / "shots" / "shot.svg").read_text(encoding="utf-8").startswith("<svg")
+
+
+async def test_agent_dialogs_after_a_crash_show_the_error(
+    demo_spec: AgentSpec, workdir: Path
+) -> None:
+    """Providers, quota and session dialogs opened on a dead connection keep the app running."""
+    app = AcpTui(Settings(), workdir, demo_spec)
+    async with app.run_test(size=SIZE) as pilot:
+        screen = await connected(pilot, app)
+        await send(pilot, "/crash")
+        await until(pilot, lambda: bool(screen.query(ErrorPanel)))
+
+        screen.action_providers()
+        await until(pilot, lambda: isinstance(app.screen, ProvidersScreen))
+        hint = app.screen.query_one("#dialog-hint")
+        await until(pilot, lambda: "cannot list providers" in str(hint.render()))
+        await pilot.press("escape")
+        await until(pilot, lambda: app.screen is screen)
+
+        screen.action_quota()
+        await until(pilot, lambda: isinstance(app.screen, QuotaScreen))
+        await pilot.press("r")
+        await pilot.pause(0.2)
+        assert isinstance(app.screen, QuotaScreen)
+        await pilot.press("escape")
+        await until(pilot, lambda: app.screen is screen)
+        assert app.return_code is None

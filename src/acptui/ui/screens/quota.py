@@ -12,6 +12,7 @@ from textual.content import Content
 from textual.screen import ModalScreen
 from textual.widgets import Static
 
+from acptui.protocol.connection import AgentError
 from acptui.protocol.quota import (
     format_reset,
     meter_level,
@@ -125,7 +126,7 @@ class QuotaScreen(ModalScreen[None]):
         """Ask the agent for a fresh snapshot (``quota/status``)."""
         try:
             await self.connection.refresh_quota()
-        except (RequestError, ConnectionError) as exc:
+        except (RequestError, ConnectionError, AgentError) as exc:
             self.notify(f"The agent cannot report quota: {exc}", severity="warning")
         self.show_quota()
 

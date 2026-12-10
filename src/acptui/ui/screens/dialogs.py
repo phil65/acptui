@@ -27,6 +27,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, Markdown, OptionList, Static
 from textual.widgets.option_list import Option
 
+from acptui.protocol.connection import AgentError
 from acptui.protocol.state import MessageEntry
 from acptui.ui.markdown import AgentMarkdown, summary_markdown
 
@@ -119,7 +120,7 @@ class SessionListScreen(ModalScreen[str | None]):
         )
         try:
             response = await self.connection.list_sessions(self._cursor, archived=archived)
-        except (RequestError, ConnectionError) as exc:
+        except (RequestError, ConnectionError, AgentError) as exc:
             hint.update(Content(f"The agent cannot list sessions: {exc}"))
             return
         if (
@@ -198,7 +199,7 @@ class SessionListScreen(ModalScreen[str | None]):
                 await self.connection.delete_session(session_id)
             else:
                 await self.connection.archive_session(session_id, archived=action == "archive")
-        except (RequestError, ConnectionError) as exc:
+        except (RequestError, ConnectionError, AgentError) as exc:
             self.notify(f"Could not {action} the session: {exc}", severity="error")
             return
         self.notify(f"Session {action}d", timeout=2)

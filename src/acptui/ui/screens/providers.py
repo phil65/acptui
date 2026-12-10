@@ -12,6 +12,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Input, OptionList, Select, Static, TextArea
 from textual.widgets.option_list import Option
 
+from acptui.protocol.connection import AgentError
 from acptui.ui.screens.dialogs import DIALOG_CSS
 
 
@@ -60,7 +61,7 @@ class ProvidersScreen(ModalScreen[None]):
         hint = self.query_one("#dialog-hint", Static)
         try:
             response = await self.connection.list_providers()
-        except (RequestError, ConnectionError) as exc:
+        except (RequestError, ConnectionError, AgentError) as exc:
             hint.update(Content(f"The agent cannot list providers: {exc}"))
             return
         options = self.query_one("#providers", OptionList)
@@ -153,7 +154,7 @@ class ProviderEditScreen(ModalScreen[bool]):
     async def _run(self, call: Awaitable[None]) -> None:
         try:
             await call
-        except (RequestError, ConnectionError) as exc:
+        except (RequestError, ConnectionError, AgentError) as exc:
             self.notify(f"The agent rejected the change: {exc}", severity="error")
             return
         self.dismiss(True)
