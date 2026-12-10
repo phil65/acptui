@@ -1,5 +1,7 @@
 """Building prompt content blocks from text and @-mentions."""
 
+import os
+import sys
 from typing import TYPE_CHECKING
 
 from aclientp.schema.v2 import (
@@ -11,6 +13,7 @@ from aclientp.schema.v2 import (
     TextContent,
     TextResourceContents,
 )
+import pytest
 
 from acptui.protocol.prompt import (
     PromptOptions,
@@ -82,3 +85,22 @@ def test_skills_become_skill_blocks(workdir: Path) -> None:
     assert blocks[1].text == "the code"
     assert isinstance(plain[0], TextContent)
     assert plain[0].text == "/other thing"
+
+
+def test_file_links_show_the_path_as_it_is(workdir: Path) -> None:
+    from acptui.protocol.content import describe_block, relative_display
+
+    blocks = build_prompt(r"read @notes\ file.txt", workdir, PromptOptions())
+    assert describe_block(blocks[1], workdir) == "notes file.txt (notes file.txt, 11 B)"
+    assert relative_display("file:///tmp/a%23b.txt", "/work") == "/tmp/a#b.txt"
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="needs POSIX modes")
+def test_an_unreadable_image_is_linked(workdir: Path) -> None:
+    image = workdir / "image.png"
+    image.chmod(0)
+    try:
+        blocks = build_prompt("see @image.png", workdir, PromptOptions(images=True))
+    finally:
+        image.chmod(0o644)
+    assert isinstance(blocks[1], ResourceLink)  # raised PermissionError

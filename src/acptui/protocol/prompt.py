@@ -104,12 +104,17 @@ def file_block(path: Path, options: PromptOptions) -> ContentBlock:
     mime = guess_mime(path)
     if path.is_file():
         size = path.stat().st_size
-        if options.images and mime.startswith("image/") and size <= MAX_IMAGE_BYTES:
-            data = base64.b64encode(path.read_bytes()).decode("ascii")
-            return ImageContent(data=data, mime_type=mime, uri=uri)
-        if options.audio and mime.startswith("audio/") and size <= MAX_IMAGE_BYTES:
-            data = base64.b64encode(path.read_bytes()).decode("ascii")
-            return AudioContent(data=data, mime_type=mime)
+        media = mime.startswith("image/") and options.images
+        media = media or (mime.startswith("audio/") and options.audio)
+        if media and size <= MAX_IMAGE_BYTES:
+            try:
+                data = base64.b64encode(path.read_bytes()).decode("ascii")
+            except OSError:  # unreadable: linked below
+                pass
+            else:
+                if mime.startswith("image/"):
+                    return ImageContent(data=data, mime_type=mime, uri=uri)
+                return AudioContent(data=data, mime_type=mime)
         if options.embedded_context and size <= MAX_EMBED_BYTES and _is_text(path, mime):
             try:
                 text = path.read_text(encoding="utf-8")

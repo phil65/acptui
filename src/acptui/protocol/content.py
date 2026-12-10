@@ -88,8 +88,8 @@ def _b64_size(data: str) -> int:
 
 
 def relative_display(path: str, cwd: str | Path) -> str:
-    """A path (or ``file://`` URI) relative to ``cwd`` if it is inside it, else unchanged."""
-    raw = path.removeprefix("file://")
+    """A path (or ``file://`` URI, percent-decoded) relative to ``cwd`` if inside it, else as is."""
+    raw = unquote(path.removeprefix("file://")) if path.startswith("file://") else path
     root = str(cwd).rstrip("/") + "/"
     return raw[len(root) :] if raw.startswith(root) else raw
 
