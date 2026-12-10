@@ -17,6 +17,7 @@ from acptui.ui.widgets.blocks import (
     ToolCallView,
     make_view,
 )
+from acptui.ui.widgets.diagram import MermaidFence
 from acptui.ui.widgets.terminal import TerminalView
 
 
@@ -47,6 +48,7 @@ class ConversationView(VerticalScroll):
         Binding("p", "block_to_prompt", "To prompt"),
         Binding("v", "save_block", "Save SVG"),
         Binding("m", "maximize_block", "Maximize"),
+        Binding("d", "toggle_diagrams", "Diagram/source"),
         Binding("escape", "leave_blocks", "Back", show=False),
     ]
 
@@ -55,6 +57,7 @@ class ConversationView(VerticalScroll):
         "block_to_prompt",
         "save_block",
         "maximize_block",
+        "toggle_diagrams",
         "leave_blocks",
     })
 
@@ -194,7 +197,11 @@ class ConversationView(VerticalScroll):
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         if action in self.BLOCK_ACTIONS:
-            return self.block_cursor is not None and self.block_cursor.is_attached
+            if self.block_cursor is None or not self.block_cursor.is_attached:
+                return False
+            if action == "toggle_diagrams":
+                return bool(self.diagrams(self.block_cursor))
+            return True
         return True
 
     def move_block_cursor(self, step: int) -> Widget | None:
@@ -257,6 +264,21 @@ class ConversationView(VerticalScroll):
             self.notify(f"Couldn't save the block: {exc}", severity="error")
             return
         self.notify(str(path), title="Block saved", markup=False)
+
+    @staticmethod
+    def diagrams(block: Widget) -> list[MermaidFence]:
+        """The Mermaid fences in a block."""
+        return [fence for fence in block.query(MermaidFence) if fence.mermaid]
+
+    def action_toggle_diagrams(self) -> None:
+        """Show the source of the selected block's diagrams, or the diagrams again."""
+        if self.block_cursor is None:
+            return
+        fences = self.diagrams(self.block_cursor)
+        show_source = not all(fence.show_source for fence in fences)
+        for fence in fences:
+            if fence.show_source != show_source:
+                fence.toggle_source()
 
     def action_maximize_block(self) -> None:
         """Show the selected block on the whole screen (escape: back)."""

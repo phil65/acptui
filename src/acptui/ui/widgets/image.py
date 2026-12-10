@@ -53,6 +53,32 @@ def image_mode() -> ImageMode:
     return _mode
 
 
+def resolved_image_mode() -> ImageMode:
+    """How images are drawn: the mode set with :func:`prepare`, ``auto`` resolved.
+
+    ``auto`` becomes what the terminal probe chose: ``tgp``, ``sixel``, ``halfcell`` or
+    ``unicode`` (``halfcell`` when nothing was probed, as textual-image falls back to it).
+    """
+    if _mode != "auto":
+        return _mode
+    import sys
+
+    if "textual_image.widget" not in sys.modules:
+        return "halfcell"
+    from textual_image.renderable import Image as AutoRenderable
+    from textual_image.renderable.sixel import Image as SixelRenderable
+    from textual_image.renderable.tgp import Image as TGPRenderable
+    from textual_image.renderable.unicode import Image as UnicodeRenderable
+
+    if AutoRenderable is TGPRenderable:
+        return "tgp"
+    if AutoRenderable is SixelRenderable:
+        return "sixel"
+    if AutoRenderable is UnicodeRenderable:
+        return "unicode"
+    return "halfcell"
+
+
 def decode(data: str) -> PILImage | str:
     """The image in base64 ``data``, scaled down if large, or why it cannot be shown."""
     from PIL import Image, UnidentifiedImageError
@@ -105,22 +131,29 @@ def cell_size(width: int, height: int) -> tuple[int, int]:
     return columns, rows
 
 
-def _image_widget(image: PILImage, mode: ImageMode) -> Widget:
+def image_widget(
+    image: PILImage, mode: ImageMode, size: tuple[int, int] | None = None, *, classes: str = ""
+) -> Widget:
+    """A widget drawing ``image`` the way ``mode`` says, ``size`` (columns, rows) big.
+
+    Without a ``size`` the image gets its natural size (see :func:`cell_size`).
+    """
     from textual_image.widget import HalfcellImage, Image, SixelImage, TGPImage, UnicodeImage
 
     widget: Widget
+    classes = f"image-pixels {classes}".strip()
     match mode:
         case "tgp":
-            widget = TGPImage(image, classes="image-pixels")
+            widget = TGPImage(image, classes=classes)
         case "sixel":
-            widget = SixelImage(image, classes="image-pixels")
+            widget = SixelImage(image, classes=classes)
         case "halfcell":
-            widget = HalfcellImage(image, classes="image-pixels")
+            widget = HalfcellImage(image, classes=classes)
         case "unicode":
-            widget = UnicodeImage(image, classes="image-pixels")
+            widget = UnicodeImage(image, classes=classes)
         case _:
-            widget = Image(image, classes="image-pixels")
-    columns, rows = cell_size(image.width, image.height)
+            widget = Image(image, classes=classes)
+    columns, rows = size or cell_size(image.width, image.height)
     widget.styles.width = columns
     widget.styles.height = rows
     return widget
@@ -164,7 +197,7 @@ class ImageView(Vertical):
                 self.error = decoded
             else:
                 caption += f", {decoded.width}x{decoded.height} px"
-                yield _image_widget(decoded, self.mode)
+                yield image_widget(decoded, self.mode)
         if self.error:
             caption += f" ({self.error})"
         yield Static(Content(caption), classes="image-caption")

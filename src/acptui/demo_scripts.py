@@ -181,6 +181,39 @@ async def media(agent: DemoAgent, session: DemoSession) -> None:
     )
 
 
+DIAGRAMS = """\
+How a prompt turn travels, as a flowchart:
+
+```mermaid
+flowchart LR
+    U[You] -->|prompt| C[acptui]
+    C -->|session/prompt| A[Agent]
+    A -->|session/update| C
+    A -.->|permission| C
+```
+
+And as a sequence:
+
+```mermaid
+sequenceDiagram
+    participant C as acptui
+    participant A as Agent
+    C->>A: session/prompt
+    A-->>C: session/update
+    A->>C: request_permission
+    C-->>A: allow
+    A-->>C: end_turn
+```
+
+Click a diagram (or press `d` on the block) for its source.
+"""
+
+
+async def diagrams(agent: DemoAgent, session: DemoSession) -> None:
+    """Mermaid diagrams in a streamed message: a flowchart and a sequence."""
+    await agent._stream(session, DIAGRAMS)
+
+
 async def subagent(agent: DemoAgent, session: DemoSession) -> None:
     """A child session: subagent updates, session messages, its own conversation."""
     from acptui.demo import DemoSession as Session

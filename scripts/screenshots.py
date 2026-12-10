@@ -17,7 +17,8 @@ from acptui.ui.screens.elicitation import FormElicitationScreen
 from acptui.ui.screens.permission import PermissionScreen
 from acptui.ui.screens.picker import AgentPicker
 from acptui.ui.screens.session import SessionScreen
-from acptui.ui.widgets.blocks import PlanView, SubagentView
+from acptui.ui.widgets.blocks import AgentMessageView, PlanView, SubagentView
+from acptui.ui.widgets.diagram import MermaidFence
 from acptui.ui.widgets.image import ImageView
 
 
@@ -151,6 +152,27 @@ async def launcher_shot(project: Path) -> None:
         _save(app, "launcher.svg")
 
 
+async def diagram_shot(project: Path) -> None:
+    """Mermaid diagrams from the demo agent, drawn as text."""
+    spec = next(s for s in BUILTIN_AGENTS if s.id == "demo")
+    app = AcpTui(Settings(theme="tokyo-night", diagrams="text"), project, spec)
+    async with app.run_test(size=SIZE) as pilot:
+        await wait(pilot, lambda: isinstance(app.screen, SessionScreen) and bool(app.screen.state))
+        screen = app.screen
+        assert isinstance(screen, SessionScreen)
+        screen.prompt.load_text("/diagram")
+        screen.prompt.move_cursor(screen.prompt.document.end)
+        await pilot.press("enter")
+        await wait(pilot, lambda: screen.state is not None and screen.state.stop_reason is not None)
+        fences = [fence for fence in screen.query(MermaidFence) if fence.mermaid]
+        await wait(pilot, lambda: fences and all(fence.shown == "text" for fence in fences))
+        message = screen.query(AgentMessageView).last()
+        screen.conversation.scroll_to_widget(message, animate=False, top=True)
+        await pilot.pause(0.3)
+        _save(app, "diagrams.svg")
+        await app.action_quit()
+
+
 def main() -> None:
     """Write the screenshots."""
     os.environ["ACPTUI_DEMO_DELAY"] = "0.001"
@@ -166,6 +188,7 @@ def main() -> None:
         asyncio.run(session_shots(project))
         asyncio.run(picker_shot(project))
         asyncio.run(launcher_shot(project))
+        asyncio.run(diagram_shot(project))
     finally:
         shutil.rmtree(root)
 

@@ -38,6 +38,7 @@ from acptui.protocol.state import (
 )
 from acptui.ui.markdown import AgentMarkdown, inline_markdown
 from acptui.ui.render import pill, status_icon, tool_icon
+from acptui.ui.widgets.diagram import MermaidFence
 from acptui.ui.widgets.diff import DiffView
 from acptui.ui.widgets.image import ImageView, image_key
 from acptui.ui.widgets.terminal import ShellView, TerminalView
@@ -109,6 +110,7 @@ class StreamingMarkdown(AgentMarkdown):
 
     def __init__(self, markdown: str, *, classes: str | None = None) -> None:
         super().__init__(markdown, classes=classes)
+        self.final = False
         self._ready = asyncio.Event()
         self._stream: MarkdownStream | None = None
         self._shown = markdown
@@ -145,14 +147,21 @@ class StreamingMarkdown(AgentMarkdown):
     async def replace_text(self, text: str) -> None:
         """Replace all text."""
         await self._ready.wait()
-        await self.finish()
+        await self._stop_stream()
         await self.update(text)
 
-    async def finish(self) -> None:
-        """Flush streamed text."""
+    async def _stop_stream(self) -> None:
         if self._stream is not None:
             stream, self._stream = self._stream, None
             await stream.stop()
+
+    async def finish(self) -> None:
+        """Flush streamed text: the message is complete (unclosed diagrams are drawn now)."""
+        await self._stop_stream()
+        if not self.final:
+            self.final = True
+            for fence in self.query(MermaidFence):
+                fence.refresh_diagram()
 
 
 Segment = tuple[str, list["ContentBlock"]]

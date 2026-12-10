@@ -5,7 +5,8 @@ and the ``description`` of auth methods, commands and skills, config options and
 their values, permission requests and subagents); everything else is plain text.
 Agent content is untrusted: raw HTML is not interpreted (it shows as text, so nothing
 is hidden), and links are opened only when the user clicks them (see
-:func:`link_is_web`).
+:func:`link_is_web`). ```` ```mermaid ```` fences are drawn as diagrams (see
+:class:`~acptui.ui.widgets.diagram.MermaidFence`).
 """
 
 from typing import TYPE_CHECKING
@@ -15,9 +16,12 @@ from textual.content import Content
 from textual.style import Style
 from textual.widgets import Markdown
 
+from acptui.ui.widgets.diagram import MermaidFence
+
 
 if TYPE_CHECKING:
     from markdown_it.token import Token
+    from textual.widgets.markdown import MarkdownBlock
 
 
 def agent_parser() -> MarkdownIt:
@@ -33,6 +37,10 @@ class AgentMarkdown(Markdown):
     and asks before handing anything but ``http(s)`` to the system.
     """
 
+    final = True
+    """Whether the text is complete (a streamed message sets it when it is finished):
+    a Mermaid fence without its closing marker is drawn only then."""
+
     def __init__(
         self,
         markdown: str = "",
@@ -43,6 +51,12 @@ class AgentMarkdown(Markdown):
         super().__init__(
             markdown, id=id, classes=classes, parser_factory=agent_parser, open_links=False
         )
+
+    def get_block_class(self, block_name: str) -> type[MarkdownBlock]:
+        """Fences are :class:`MermaidFence` (drawn as diagrams if they are Mermaid)."""
+        if block_name == "fence":
+            return MermaidFence
+        return super().get_block_class(block_name)
 
 
 def link_is_web(href: str) -> bool:

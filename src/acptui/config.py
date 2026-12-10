@@ -41,6 +41,10 @@ ToolExpand = Literal["auto", "always", "never", "failed"]
 ImageMode = Literal["auto", "tgp", "sixel", "halfcell", "unicode", "off"]
 """How images are drawn: the best the terminal supports (``auto``), one way, or not at all."""
 
+DiagramMode = Literal["auto", "image", "text", "source"]
+"""How ```` ```mermaid ```` fences are shown: as an image when the terminal draws real pixels
+and the ``diagrams`` extra is installed (``auto``), as an image, as text, or as source."""
+
 SidebarMode = Literal["auto", "open", "closed"]
 """When the sidebar (plan and files) shows: ``auto`` opens it when a plan arrives on a
 wide terminal, ``open`` from the start, ``closed`` only with ``ctrl+b``."""
@@ -524,6 +528,12 @@ class Settings(BaseModel):
     images: ImageMode = "auto"
     """How images are drawn: ``auto`` (the best the terminal supports), ``tgp`` (kitty),
     ``sixel``, ``halfcell`` (colored half blocks, any terminal), ``unicode`` or ``off``."""
+
+    diagrams: DiagramMode = "auto"
+    """How Mermaid diagrams (```` ```mermaid ```` fences) are drawn: ``auto`` (an image with
+    the kitty graphics protocol or Sixel when the ``diagrams`` extra is installed, else
+    text), ``image`` (also with half blocks; text without the extra), ``text`` (box drawing)
+    or ``source`` (the fence as it is)."""
 
     agents: dict[str, UserAgent] = Field(default_factory=dict)
     """User-defined agents; an id of a built-in agent replaces it."""

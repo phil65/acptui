@@ -63,7 +63,8 @@ Status: **yes** (acptui has it), **partly**, **deferred**, **no** (left out on p
 | Plans (sidebar and inline) | the sidebar's plan section follows every `plan_update` / removal live (entries with status and priority, Markdown plans); it opens by itself when a plan arrives on a terminal of 120+ columns (`sidebar = "auto"`, or `open` / `closed`); while it is open the plan in the conversation is one summary line (progress and the current entry), the full block otherwise | yes |
 | Terminals in tool calls | live terminal view (agent-owned in v2) | yes (terminal work by another session) |
 | Images | drawn (kitty graphics, Sixel, half blocks) | yes: toad shows none |
-| Block cursor (`alt+up/down`), block menu: copy, copy to prompt, open as SVG, maximize | `alt+up/down`, then `c` / `p` / `v` / `m` (keys instead of a menu) | yes |
+| Mermaid fences (code blocks) | drawn as diagrams: images (kitty graphics, Sixel) or box characters; `d` / click shows the source; `diagrams` setting | acptui only |
+| Block cursor (`alt+up/down`), block menu: copy, copy to prompt, open as SVG, maximize | `alt+up/down`, then `c` / `p` / `v` / `m` (keys instead of a menu); `d` diagram / source | yes |
 | Conversation pruning (keep N lines) | `max_blocks` (blocks, not lines; the session and the export keep everything) | yes |
 | `/toad:clear` | `/acptui:clear` | yes |
 | Throbber (thinking animation) | spinner in the status line | yes |

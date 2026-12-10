@@ -37,6 +37,7 @@ history, modes and models.
   by itself for a plan on wide terminals.
 - **Pinned agents**: `p` in the picker pins one to the top, `1`-`9` start it.
 - **Images** drawn in the terminal (kitty graphics, Sixel, or half blocks anywhere).
+- **Mermaid diagrams** in the agent's Markdown, drawn as images or with box characters.
 - **Notifications and sounds** when an agent asks something or finishes while you look
   elsewhere (desktop or terminal notifications, terminal title).
 - **Shell mode** (`!`): a real shell next to the agent; its output goes with your next
@@ -56,6 +57,7 @@ client; the UI is [Textual](https://textual.textualize.io). In spirit it is clos
 ```bash
 uv tool install acptui     # or: pipx install acptui
 uv tool install 'acptui[notify]'   # with native desktop notifications
+uv tool install 'acptui[diagrams]' # Mermaid diagrams as images (kitty graphics, Sixel)
 acptui                     # pick an agent
 acptui run demo            # the bundled demo agent: no LLM, no API key
 ```

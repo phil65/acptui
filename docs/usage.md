@@ -97,7 +97,7 @@ the account, background work, mode and model, the context window and the cost.
 | `f2` | Rename the session |
 | `ctrl+d` | Diff view: unified / split / auto |
 | `ctrl+l` | Agent log: stderr, and `t` for the protocol traffic |
-| `alt+up` / `alt+down` | Block cursor: select a block; `c` copy, `p` to the prompt, `v` save as SVG, `m` maximize, `escape` back |
+| `alt+up` / `alt+down` | Block cursor: select a block; `c` copy, `p` to the prompt, `v` save as SVG, `m` maximize, `d` diagram / source, `escape` back |
 | `ctrl+t` | New tab: pick an agent (and with `d` a directory) for another session |
 | `alt+left` / `alt+right` | Previous / next tab |
 | `alt+w` | Close the tab (stops its agent) |
@@ -170,6 +170,28 @@ best method it supports: the kitty graphics protocol, Sixel, or colored half blo
 once at start; `images = "halfcell"` (or `tgp`, `sixel`, `unicode`, `off`) in the
 config picks one. Large images are scaled down; images are only taken from the data
 the agent sends, an image URI is shown but never fetched.
+
+## Diagrams
+
+![Mermaid diagrams from the agent, drawn as text](images/diagrams.svg)
+
+A ```` ```mermaid ```` fence in the agent's Markdown is drawn as a diagram (flowcharts,
+sequence, class, state, ER, pie, gantt and more). With the kitty graphics protocol or
+Sixel the diagram is an image, laid out the way mermaid.js does it (with the
+`diagrams` extra: `uv tool install 'acptui[diagrams]'`, which brings
+[merman](https://pypi.org/project/merman/) and [novasvg](https://pypi.org/project/novasvg/);
+the dark mermaid theme for dark app themes). Otherwise it is drawn with box characters
+by [termaid](https://pypi.org/project/termaid/), in the colors of the app theme; a
+diagram wider than the conversation is first drawn more compactly (less space, labels
+wrapped), then scrolls sideways like a code block.
+
+A diagram is drawn once its fence is complete (or the message is finished); while the
+agent writes it you see its source. If it cannot be drawn (a syntax error, a diagram
+type the renderer lacks), the source stays, with a line saying why. Click a diagram,
+or press `d` on the block (block cursor), to see its source; click the line under the
+source (or `d` again) for the diagram. Copying the block always gives the Mermaid
+source. `diagrams = "auto"` (the default) picks image or text as above; `image` draws
+images also with half blocks, `text` always text, `source` leaves the fences alone.
 
 ## Attachments
 
@@ -304,6 +326,7 @@ diff_wrap = false                  # wrap long lines in unified diffs
 history = true                     # prompt history and recent sessions, across sessions
 tabs = "multiple"                  # tab bar: always, multiple (tabs), never
 images = "auto"                    # auto, tgp (kitty), sixel, halfcell, unicode or off
+diagrams = "auto"                  # mermaid fences: auto, image, text or source
 system_prompt = "Prefer small commits."
 system_prompt_mode = "append"
 additional_directories = ["~/src/shared"]

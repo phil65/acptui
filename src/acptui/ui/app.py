@@ -33,6 +33,7 @@ from acptui.recent import RecentSessions
 from acptui.setup import build_setup
 from acptui.ui.agent_log import AgentLog
 from acptui.ui.attention import SOUNDS, WAITING_MARK, Alert, Attention, TitleChanged
+from acptui.ui.diagrams import set_diagram_mode
 from acptui.ui.markdown import AgentMarkdown, link_is_web, summary_markdown
 from acptui.ui.screens.dialogs import (
     ConfirmScreen,
@@ -44,6 +45,7 @@ from acptui.ui.screens.dialogs import (
 from acptui.ui.screens.picker import AgentPicker, PinToggled
 from acptui.ui.screens.session import LayoutSettings, SessionScreen
 from acptui.ui.screens.settings import SettingsChanged, SettingsScreen, save_setting
+from acptui.ui.widgets.diagram import MermaidFence
 from acptui.ui.widgets.image import prepare as prepare_images
 from acptui.ui.widgets.tabs import SessionTabs, TabInfo
 
@@ -206,6 +208,7 @@ class AcpTui(App[None]):
         """Open tabs: mode name -> session screen, in tab order."""
         self._tab_counter = 0
         prepare_images(settings.images)
+        set_diagram_mode(settings.diagrams)
         self.alerts: list[Alert] = []
         """Alerts raised so far (see :meth:`on_attention`)."""
         self._terminal_title = ""
@@ -542,6 +545,11 @@ class AcpTui(App[None]):
             case "sidebar":
                 for screen in self.tabs.values():
                     screen.sidebar_mode = self.settings.sidebar
+            case "diagrams":
+                set_diagram_mode(self.settings.diagrams)
+                for screen in self.tabs.values():
+                    for fence in screen.query(MermaidFence):
+                        fence.refresh_diagram()
             case "notifications.title":
                 self._terminal_title = ""
                 self.refresh_title()

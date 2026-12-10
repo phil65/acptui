@@ -158,7 +158,8 @@ def about(screen: SessionScreen) -> str:
     from importlib.metadata import version
 
     from acptui.config import config_path
-    from acptui.ui.widgets.image import image_mode
+    from acptui.ui.diagrams import diagram_mode, resolve_mode
+    from acptui.ui.widgets.image import image_mode, resolved_image_mode
 
     connection = screen.connection
     agent = (
@@ -166,6 +167,7 @@ def about(screen: SessionScreen) -> str:
         if connection is not None
         else screen.spec.name
     )
+    diagrams = f"{diagram_mode()} ({resolve_mode(diagram_mode(), resolved_image_mode())})"
     terminal = os.environ.get("TERM_PROGRAM") or os.environ.get("TERM") or "unknown"
     lines = [
         f"acptui {version('acptui')}, aclientp {version('aclientp')}, textual {version('textual')}",
@@ -173,7 +175,7 @@ def about(screen: SessionScreen) -> str:
         f"agent: {agent} ({screen.spec.target})",
         f"config: {config_path()}",
         f"working directory: {screen.cwd}",
-        f"terminal: {terminal}, images: {image_mode()}",
+        f"terminal: {terminal}, images: {image_mode()}, diagrams: {diagrams}",
     ]
     return "\n".join(lines)
 

@@ -63,6 +63,9 @@ FIELDS: tuple[SettingField, ...] = (
     SettingField(
         "images", "Images", "How images are drawn (auto: the best the terminal has)", True
     ),
+    SettingField(
+        "diagrams", "Diagrams", "Mermaid: auto (image with real pixels), image, text, source"
+    ),
     SettingField("auto_copy", "Copy on select", "Copy text to the clipboard when you select it"),
     SettingField("history", "History", "Keep prompts and recent sessions across sessions", True),
     SettingField("notifications.when", "Notify", "Outside the app: never, when away, always"),

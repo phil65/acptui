@@ -48,6 +48,11 @@ there is no v1 code path. AGPL-3.0-or-later; a few UI pieces are adapted from to
   clicks from agent Markdown.
 - `ui/markdown.py`: `AgentMarkdown` (no raw HTML, links bubble to the app) and
   `inline_markdown` for the v2 Markdown description fields; plain fields stay `Content`.
+- `ui/widgets/diagram.py`: `MermaidFence` (AgentMarkdown's fence class) draws
+  ```` ```mermaid ```` fences once closed (`fence_closed`) or the message is final
+  (`AgentMarkdown.final`); `ui/diagrams.py` resolves the `diagrams` setting and draws in a
+  worker thread, cached: text with termaid (theme variables), images with merman + novasvg
+  (the `diagrams` extra). `d` on a block / a click toggles diagram and source.
 - `ui/widgets/image.py`: images via textual-image (probed in `cli.main` before the app
   starts); `ui/widgets/tabs.py`; `ui/block_actions.py` (block cursor text / SVG);
   `ui/screens/agent.py` (agent details, install / login in the suspended terminal).
@@ -73,6 +78,7 @@ there is no v1 code path. AGPL-3.0-or-later; a few UI pieces are adapted from to
 | A new setting | `config.py` `Settings`, `FIELDS` in `ui/screens/settings.py`, `on_settings_changed` in `ui/app.py`, `docs/usage.md` |
 | A layout setting | `LayoutSettings` in `ui/screens/session.py`, `AcpTui.layout_settings` / `apply_layout` |
 | toad feature status | `docs/toad-comparison.md` (keep it in sync) |
+| Mermaid diagrams | `ui/diagrams.py` (modes, drawing, cache), `ui/widgets/diagram.py` (`MermaidFence`) |
 
 ## Commands
 

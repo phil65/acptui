@@ -190,6 +190,7 @@ COMMANDS: list[AvailableCommand] = [
     Command(name="fail", description="End the turn with an error"),
     Command(name="crash", description="Make the agent process exit"),
     Command(name="media", description="Every kind of content block"),
+    Command(name="diagram", description="Mermaid diagrams: a flowchart and a sequence"),
     Command(name="subagent", description="Run a subagent session"),
     Command(name="elicit", description="Ask for input with a form"),
     Command(name="url", description="Ask the user to visit a URL"),
@@ -744,6 +745,8 @@ class DemoAgent(Agent):
                     os._exit(3)
                 case "/media":
                     await scripts.media(self, session)
+                case "/diagram":
+                    await scripts.diagrams(self, session)
                 case "/subagent":
                     await scripts.subagent(self, session)
                 case "/elicit":
