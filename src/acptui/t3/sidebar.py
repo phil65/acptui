@@ -116,7 +116,7 @@ class ThreadSidebar(Vertical):
     def compose(self) -> ComposeResult:
         """Build the sidebar header, filter input, and thread list."""
         with Horizontal(id="sidebar-header"):
-            yield Static(f"T3 · {self._env_label}", id="sidebar-title")
+            yield Static(Content(f"T3 · {self._env_label}"), id="sidebar-title")
             yield Button("+ New", id="new-thread-btn", variant="primary")
         yield Input(placeholder="Filter threads (/)…", id="thread-filter")
         yield OptionList(id="thread-list")

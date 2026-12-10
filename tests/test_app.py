@@ -324,3 +324,24 @@ async def test_quit_stops_the_agent(demo_spec: AgentSpec, workdir: Path) -> None
         assert connection is not None
         await pilot.press("ctrl+q")
     await wait_for(lambda: connection.exit_code is not None)
+
+
+async def test_agent_and_shell_text_is_not_textual_markup(
+    demo_spec: AgentSpec, workdir: Path
+) -> None:
+    """A suggestion or shell command with ``[/x]`` is shown as it is (no MarkupError)."""
+    from acptui.shell import ShellCommand
+
+    app = AcpTui(Settings(), workdir, demo_spec)
+    async with app.run_test(size=SIZE) as pilot:
+        screen = await connected(pilot, app)
+        screen.prompt.suggestion = "use [/tmp] next"
+        await pilot.pause()
+        assert "use [/tmp] next" in str(screen.prompt.placeholder)
+
+        screen.shell_context.append(ShellCommand("echo '[/x]'", str(workdir), exit_code=0))
+        screen._update_shell_context()
+        await pilot.pause()
+        label = screen.query_one("#shell-context")
+        assert "$ echo '[/x]' (exit 0)" in str(label.render())
+        assert app.return_code is None

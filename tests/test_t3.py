@@ -210,3 +210,31 @@ async def test_t3_tui_demo_approval_switch_and_send() -> None:
         assert not sidebar.has_class("-hidden")
         await pilot.press("ctrl+b")
         assert sidebar.has_class("-hidden")
+
+
+async def test_agent_text_in_items_is_not_textual_markup() -> None:
+    """Tool output and approval reasons with ``[/x]`` show as they are (no MarkupError)."""
+    from textual.app import App
+
+    item = TurnItem(
+        id="i1",
+        thread_id="t1",
+        type="approval_request",
+        status="waiting",
+        prompt="Run [/x]?",
+        reason="because [/y]",
+    )
+    tool = TurnItem(id="i2", thread_id="t1", type="command", status="completed", title="[/z]")
+
+    class ItemsApp(App[None]):
+        def compose(self):
+            yield TurnItemWidget(item)
+            yield TurnItemWidget(tool)
+
+    app = ItemsApp()
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        texts = " ".join(str(w.render()) for w in app.query("Static"))
+        assert "Run [/x]?" in texts
+        assert "because [/y]" in texts
+        assert app.return_code is None

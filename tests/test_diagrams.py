@@ -256,6 +256,19 @@ async def test_errors_keep_the_source_with_a_note() -> None:
         assert "not a diagram" in str(fence.query_one("#code-content", Label).render())
 
 
+async def test_an_error_note_is_plain_text() -> None:
+    """An error naming ``[/x]`` is shown as it is (it once crashed as bad Textual markup)."""
+    app = MarkdownApp()
+    async with app.run_test(size=SIZE) as pilot:
+        markdown = app.query_one(StreamingMarkdown)
+        await markdown.sync("```mermaid\n[/x] y\n```\n")
+        fence = await _fence_of(pilot)
+        note = fence.query_one(".diagram-note", Static)
+        await until(pilot, lambda: note.display)
+        assert "Unknown diagram type '[/x]'" in str(note.render())
+        assert app.return_code is None
+
+
 async def test_other_fences_and_the_source_mode_show_the_source() -> None:
     app = MarkdownApp()
     async with app.run_test(size=SIZE) as pilot:

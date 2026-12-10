@@ -52,7 +52,7 @@ def selected(option_id: str) -> RequestPermissionResponse:
 class OptionButton(Button):
     """A button for one permission option."""
 
-    def __init__(self, label: str, option_id: str, variant: ButtonVariant) -> None:
+    def __init__(self, label: str | Content, option_id: str, variant: ButtonVariant) -> None:
         super().__init__(label, variant=variant, compact=True)
         self.option_id = option_id
 
@@ -119,7 +119,7 @@ class PermissionScreen(ModalScreen[RequestPermissionResponse]):
 
     def _button(self, index: int, option: PermissionOption) -> Button:
         variant = VARIANTS.get(option.kind, "default")
-        return OptionButton(f"{index} {option.name}", option.option_id, variant=variant)
+        return OptionButton(Content(f"{index} {option.name}"), option.option_id, variant=variant)
 
     def _details(self) -> ComposeResult:
         subject = self.request.subject

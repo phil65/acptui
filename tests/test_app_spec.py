@@ -11,7 +11,7 @@ from acptui.ui.app import AcpTui, session_commands
 from acptui.ui.screens.dialogs import ConfirmScreen, ForkScreen, SessionListScreen, TextInputScreen
 from acptui.ui.screens.elicitation import FormElicitationScreen, UrlElicitationScreen
 from acptui.ui.screens.log import LogScreen
-from acptui.ui.screens.permission import PermissionScreen
+from acptui.ui.screens.permission import OptionButton, PermissionScreen
 from acptui.ui.screens.providers import ProviderEditScreen, ProvidersScreen, parse_headers
 from acptui.ui.screens.quota import QuotaScreen
 from acptui.ui.screens.session import ErrorPanel, SessionScreen, SubagentScreen
@@ -481,4 +481,29 @@ async def test_agent_dialogs_after_a_crash_show_the_error(
         assert isinstance(app.screen, QuotaScreen)
         await pilot.press("escape")
         await until(pilot, lambda: app.screen is screen)
+        assert app.return_code is None
+
+
+async def test_permission_option_names_are_not_textual_markup() -> None:
+    """An option named ``[/x]`` is a label as it is (it once crashed as bad markup)."""
+    from aclientp.schema.v2 import (
+        PermissionOption,
+        RequestPermissionRequest,
+        ToolCallPermissionSubject,
+        ToolCallUpdate,
+    )
+    from textual.app import App
+
+    request = RequestPermissionRequest(
+        session_id="s",
+        title="Run [/x]?",
+        subject=ToolCallPermissionSubject(tool_call=ToolCallUpdate(tool_call_id="t")),
+        options=[PermissionOption(option_id="a", name="Allow [/x]", kind="allow_once")],
+    )
+    app = App[None]()
+    async with app.run_test() as pilot:
+        await app.push_screen(PermissionScreen(request, "/", "auto"))
+        await pilot.pause()
+        labels = [str(button.label) for button in app.screen.query(OptionButton)]
+        assert labels == ["1 Allow [/x]"]
         assert app.return_code is None

@@ -169,10 +169,10 @@ class PromptInput(TextArea):
         if self.shell_mode:
             self.placeholder = self.SHELL_PLACEHOLDER
         elif self._busy_hint:
-            self.placeholder = f"Agent working  ({self._busy_hint})"
+            self.placeholder = Content(f"Agent working  ({self._busy_hint})")
         elif self._suggestion:
             first_line = self._suggestion.splitlines()[0]
-            self.placeholder = f"{first_line}  (tab: use suggestion)"
+            self.placeholder = Content(f"{first_line}  (tab: use suggestion)")  # agent text
         else:
             self.placeholder = self._default_placeholder
 

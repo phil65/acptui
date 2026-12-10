@@ -12,6 +12,7 @@ shows the source again; copying the block always gives the Markdown source.
 import asyncio
 from typing import TYPE_CHECKING
 
+from textual.content import Content
 from textual.events import Click, Resize  # noqa: TC002 - Textual reads handler signatures
 from textual.widgets import Label, Static
 from textual.widgets.markdown import MarkdownFence
@@ -34,7 +35,6 @@ if TYPE_CHECKING:
     from PIL.Image import Image as PILImage
     from textual.app import ComposeResult
     from textual.color import Color
-    from textual.content import Content
     from textual.widget import Widget
     from textual.widgets import Markdown
     from textual.widgets.markdown import MarkdownBlock
@@ -200,7 +200,7 @@ class MermaidFence(MarkdownFence):
         label.display = True
         label.update(self._content)
         note_widget = self.query_one(".diagram-note", Static)
-        note_widget.update(note)
+        note_widget.update(Content(note))
         note_widget.display = bool(note)
         self.shown = "source"
 

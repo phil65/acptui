@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, cast
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.content import Content
 from textual.events import Key  # noqa: TC002  # Textual reads handler annotations at runtime
+from textual.markup import escape
 from textual.message import Message
 from textual.widgets import Button, Collapsible, Static, TextArea
 
@@ -167,25 +168,25 @@ class TurnItemWidget(Vertical):
         if kind in {"error", "system_notice"}:
             label = "Error" if kind == "error" else "Notice"
             yield Static(f"{_status_icon(item.status)} {label}", classes="item-label")
-            yield Static(_item_body(item) or (item.title or ""), classes="tool-body")
+            yield Static(Content(_item_body(item) or (item.title or "")), classes="tool-body")
             return
 
         # Tool / command / file change / search / checkpoint / subagent
         heading = f"{_status_icon(item.status)} {item.title or kind.replace('_', ' ')}"
         body = _item_body(item)
-        with Collapsible(title=heading, collapsed=True):
-            yield Static(body or "(no output)", classes="tool-body")
+        with Collapsible(title=escape(heading), collapsed=True):  # the title is markup
+            yield Static(Content(body or "(no output)"), classes="tool-body")
 
     def _compose_approval(self, item: TurnItem) -> ComposeResult:
         status_label = (
             "Approval required" if item.status == "waiting" else f"Approval ({item.status})"
         )
         kind_tag = f" · {item.request_kind}" if item.request_kind else ""
-        yield Static(f"◆ {status_label}{kind_tag}", classes="item-label")
+        yield Static(Content(f"◆ {status_label}{kind_tag}"), classes="item-label")
         if item.prompt or item.title:
-            yield Static(item.prompt or item.title or "", classes="approval-prompt")
+            yield Static(Content(item.prompt or item.title or ""), classes="approval-prompt")
         if item.reason:
-            yield Static(item.reason, classes="approval-reason")
+            yield Static(Content(item.reason), classes="approval-reason")
         if item.status == "waiting" and item.request_id:
             options = item.options or []
             with Horizontal(classes="approval-buttons"):
@@ -197,7 +198,7 @@ class TurnItemWidget(Vertical):
                             else "error"
                         )
                         yield Button(
-                            opt.label,
+                            Content(opt.label),
                             variant=variant,
                             name=opt.decision,
                             classes="approval-btn",

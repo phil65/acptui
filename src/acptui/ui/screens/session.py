@@ -1181,7 +1181,7 @@ class SessionScreen(Screen[None]):
             label.update("")
             return
         listed = ", ".join(f"$ {c.command.splitlines()[0]} (exit {c.exit_code})" for c in commands)
-        label.update(f"With the next prompt: {listed}   ctrl+g: drop")
+        label.update(Content(f"With the next prompt: {listed}   ctrl+g: drop"))
 
     def action_drop_shell_context(self) -> None:
         """Don't send the output of the shell commands run since the last prompt."""
