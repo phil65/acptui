@@ -18,10 +18,9 @@ override built-in ones) in ``config.toml`` in the platform config directory::
     headers = { "X-API-Key" = "${MY_API_KEY}" }   # ${VAR} expands from the environment
 """
 
-# ruff: noqa: E402 - __lazy_modules__ must come before the imports it names
+# Python 3.15+: the ACP models (most of ``acptui --help``'s import time) load when an MCP server is
+# converted (:meth:`McpServerConfig.to_schema`), not on import.
 __lazy_modules__ = frozenset({"aclientp.schema.v2"})
-"""Python 3.15+: the ACP models (most of ``acptui --help``'s import time) load when an MCP
-server is converted (:meth:`McpServerConfig.to_schema`), not on import."""
 
 from collections.abc import Mapping, Sequence
 import os
