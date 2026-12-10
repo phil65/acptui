@@ -53,15 +53,17 @@ class History:
                 data = json.loads(line)
             except ValueError:
                 continue
-            if isinstance(data, dict) and isinstance(text := data.get("text"), str):
-                entries.append(
-                    HistoryEntry(
-                        text,
-                        shell=data.get("shell") is True,
-                        cwd=str(data.get("cwd", "")),
-                        time=float(data.get("time", 0.0)),
-                    )
+            if not isinstance(data, dict) or not isinstance(text := data.get("text"), str):
+                continue
+            try:
+                when = float(data.get("time", 0.0))
+            except TypeError, ValueError:
+                continue
+            entries.append(
+                HistoryEntry(
+                    text, shell=data.get("shell") is True, cwd=str(data.get("cwd", "")), time=when
                 )
+            )
         return entries
 
     def texts(self, *, shell: bool) -> list[str]:

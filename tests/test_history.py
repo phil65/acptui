@@ -30,6 +30,18 @@ def test_history_file_round_trip(tmp_path: Path) -> None:
     assert history.load()[0].cwd == "/a"
 
 
+def test_history_skips_entries_with_a_bad_time(tmp_path: Path) -> None:
+    path = tmp_path / "history.jsonl"
+    path.write_text(
+        '{"text": "kept", "time": 1.5}\n{"text": "null time", "time": null}\n'
+        '{"text": "text time", "time": "soon"}\n',
+        encoding="utf-8",
+    )
+    history = History(path)
+    assert [entry.text for entry in history.load()] == ["kept"]  # raised TypeError
+    assert history.texts(shell=False) == ["kept"]
+
+
 def test_history_is_trimmed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(history_module, "MAX_ENTRIES", 3)
     history = History(tmp_path / "history.jsonl")
