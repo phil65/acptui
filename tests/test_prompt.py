@@ -91,7 +91,8 @@ def test_file_links_show_the_path_as_it_is(workdir: Path) -> None:
     from acptui.protocol.content import describe_block, relative_display
 
     blocks = build_prompt(r"read @notes\ file.txt", workdir, PromptOptions())
-    assert describe_block(blocks[1], workdir) == "notes file.txt (notes file.txt, 11 B)"
+    size = (workdir / "notes file.txt").stat().st_size  # 12 B on Windows (CRLF)
+    assert describe_block(blocks[1], workdir) == f"notes file.txt (notes file.txt, {size} B)"
     assert relative_display("file:///tmp/a%23b.txt", "/work") == "/tmp/a#b.txt"
 
 
