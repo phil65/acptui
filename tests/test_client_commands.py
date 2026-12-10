@@ -48,6 +48,72 @@ def test_markdown_export_of_a_shell_command_with_backticks() -> None:
     assert text.startswith("**Shell:** `` $ echo `date` ``\n\n```\ntoday\n```")
 
 
+def test_markdown_export_of_every_entry_kind() -> None:
+    from aclientp.schema.v2 import (
+        AgentThought,
+        CompactionSummaryChunk,
+        CompactionUpdate,
+        Content,
+        Diff,
+        DiffPatch,
+        ModifyDiffChange,
+        PlanEntry,
+        PlanItems,
+        PlanMarkdown,
+        PlanRemoved,
+        PlanUpdate,
+        SessionMessage,
+        SubagentUpdate,
+        TextContent,
+        ToolCallSessionUpdate,
+    )
+
+    state = SessionState("s1", "/work")
+    updates = [
+        AgentThought(message_id="t1", content=[TextContent(text="pondering\nmore")]),
+        SessionMessage(message_id="m1", content=[TextContent(text="from the child")]),
+        ToolCallSessionUpdate(
+            tool_call_id="c1",
+            title="Run `ls`",
+            status="completed",
+            content=[
+                Content(content=TextContent(text="a.py\nb.py")),
+                Diff(
+                    changes=[ModifyDiffChange(path="/work/a.py")],
+                    patch=DiffPatch(format="git_patch", text="+new line"),
+                ),
+            ],
+        ),
+        PlanUpdate(
+            plan=PlanItems(
+                plan_id="p1",
+                entries=[
+                    PlanEntry(content="Think", priority="high", status="completed"),
+                    PlanEntry(content="Act", priority="low", status="pending"),
+                ],
+            )
+        ),
+        PlanUpdate(plan=PlanMarkdown(plan_id="p2", content="1. Read\n2. Write")),
+        PlanUpdate(plan=PlanMarkdown(plan_id="p3", content="gone")),
+        PlanRemoved(plan_id="p3"),
+        CompactionUpdate(compaction_id="k1", status="completed"),
+        CompactionSummaryChunk(compaction_id="k1", content=TextContent(text="we talked")),
+        SubagentUpdate(session_id="sub", title="Helper_1", description="Looks *things* up"),
+    ]
+    for update in updates:
+        state.apply(update)
+    text = session_markdown(state, "Demo agent")
+    assert "**Thinking**\n\n> pondering\n> more" in text
+    assert "### Session message\n\n> from the child" in text
+    assert "**Tool call:** Run \\`ls\\` (completed)\n\n```\na.py\nb.py\n```" in text
+    assert "```diff\n+new line\n```" in text
+    assert "**Plan**\n\n- [x] Think\n- [ ] Act" in text
+    assert "**Plan**\n\n1. Read\n2. Write" in text
+    assert "gone" not in text  # a removed plan is left out
+    assert "*Context compaction (completed)*\n\n> we talked" in text
+    assert "**Subagent:** Helper\\_1\n\nLooks *things* up" in text
+
+
 async def test_client_commands(
     demo_spec: AgentSpec, workdir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

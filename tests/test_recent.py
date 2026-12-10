@@ -13,6 +13,8 @@ from tests.test_app import SIZE, connected, send, stop_reason, until
 if TYPE_CHECKING:
     from pathlib import Path
 
+    import pytest
+
     from acptui.config import AgentSpec
 
 
@@ -34,6 +36,20 @@ def test_the_latest_entry_of_a_session_wins(tmp_path: Path) -> None:
     assert [s.session_id for s in sessions] == ["s1", "s2"]
     assert sessions[0].title == "Named"
     assert sessions[1].command == ("codex-acp",)
+
+
+def test_the_file_is_trimmed_to_the_newest_sessions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from acptui import recent as recent_module
+
+    monkeypatch.setattr(recent_module, "MAX_SESSIONS", 2)
+    path = tmp_path / "sessions.jsonl"
+    recent = RecentSessions(path)
+    for index in range(9):  # trimmed once the file has more than 4 * MAX_SESSIONS lines
+        recent.record(RecentSession("demo", "Demo", (), None, f"s{index}", "/work"))
+    assert [s.session_id for s in recent.load()] == ["s8", "s7"]
+    assert len(path.read_text(encoding="utf-8").splitlines()) == 2
 
 
 async def test_resume_a_recent_session_from_the_picker(demo_spec: AgentSpec, workdir: Path) -> None:
