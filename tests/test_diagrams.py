@@ -315,8 +315,13 @@ async def test_demo_diagrams_render_as_text(demo_spec: AgentSpec, workdir: Path)
         await send(pilot, "/diagram")
         await until(pilot, lambda: stop_reason(screen) == "end_turn")
         message = screen.query(AgentMessageView).last()
-        fences = [fence for fence in message.query(MermaidFence) if fence.mermaid]
-        assert len(fences) == 2
+
+        def mermaid_fences() -> list[MermaidFence]:
+            return [fence for fence in message.query(MermaidFence) if fence.mermaid]
+
+        # The view renders behind the session state: wait for the second fence
+        await until(pilot, lambda: len(mermaid_fences()) == 2)
+        fences = mermaid_fences()
         await until(pilot, lambda: all(fence.shown == "text" for fence in fences))
         drawn = [str(fence.query_one("#code-content", Label).render()) for fence in fences]
         assert "acptui" in drawn[0]
