@@ -1,5 +1,9 @@
 """Elicitation: structured input the agent asks for, as a form (promptantic) or a URL to visit."""
 
+# ruff: noqa: E402 - __lazy_modules__ must come before the imports it names
+__lazy_modules__ = frozenset({"promptantic.form", "promptantic.textual"})
+"""Python 3.15+: promptantic (with schemez and jsonschema) loads with the first form."""
+
 import asyncio
 from typing import TYPE_CHECKING, Any, ClassVar
 import webbrowser
