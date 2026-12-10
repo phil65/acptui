@@ -14,12 +14,12 @@ from aclientp.schema.v2.base import is_set
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.content import Content
-from textual.screen import ModalScreen
 from textual.widgets import Button, Static
 
 from acptui.protocol.content import relative_display
 from acptui.ui.markdown import AgentMarkdown
 from acptui.ui.render import tool_icon
+from acptui.ui.screens.request import RequestDialog
 from acptui.ui.widgets.diff import DiffView
 
 
@@ -57,7 +57,7 @@ class OptionButton(Button):
         self.option_id = option_id
 
 
-class PermissionScreen(ModalScreen[RequestPermissionResponse]):
+class PermissionScreen(RequestDialog[RequestPermissionResponse]):
     """Asks the user to pick one of the agent's permission options.
 
     Number keys pick an option; ``y`` picks the first "allow", ``n`` the first
@@ -176,5 +176,4 @@ class PermissionScreen(ModalScreen[RequestPermissionResponse]):
 
     def cancel(self) -> None:
         """Close the dialog without a choice (the turn was cancelled)."""
-        if self.is_attached:
-            self.dismiss(cancelled())
+        self.respond(cancelled())

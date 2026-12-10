@@ -155,7 +155,8 @@ the tab bar appears once there are two tabs (`tabs = "always"`, `"multiple"` or
 `"never"` in the config) and shows what each session does: `◐` working, `?` waiting
 for you, `●` idle, `✘` disconnected. Click a tab or use `alt+left` / `alt+right`;
 `ctrl+s` lists all of them, `alt+w` closes one. A question from a tab in the background
-waits until you switch to it (the tab shows `?`, and you get a notification).
+waits until you switch to it (the tab shows `?`, and you get a notification). A tab shows
+its questions one at a time, oldest first.
 
 ## Notifications
 

@@ -107,7 +107,6 @@ if TYPE_CHECKING:
     from aclientp.schema.v2.auth import AuthAccount
     from aclientp.schema.v2.base import JsonValue
     from textual.app import ComposeResult
-    from textual.screen import ModalScreen
     from textual.timer import Timer
     from textual.worker import Worker
 
@@ -119,6 +118,7 @@ if TYPE_CHECKING:
     from acptui.shell import Shell, ShellCommand
     from acptui.ui.agent_log import AgentLog
     from acptui.ui.attention import AttentionKind
+    from acptui.ui.screens.request import RequestDialog
     from acptui.ui.widgets.tabs import TabInfo, TabState
 
 
@@ -132,6 +132,18 @@ STDERR_TAIL = 12
 MIN_COLUMN = 40
 REQUEST_CANCELLED = -32800
 """JSON-RPC error of a request withdrawn with ``$/cancel_request``."""
+
+
+@dataclass(eq=False)
+class PendingDialog:
+    """An agent request waiting for the user's answer in a dialog (``SessionScreen._ask``)."""
+
+    show: Callable[[], None]
+    """Push the dialog."""
+    withdraw: Callable[[], None]
+    """Answer with the default and close the dialog."""
+    shown: bool = False
+    answered: bool = False
 
 
 @dataclass(frozen=True)
@@ -347,8 +359,8 @@ class SessionScreen(Screen[None]):
         """Every session the agent told us about: the main one and subagent sessions."""
         self.connected = False
         self.closing = False
-        self._dialogs: set[Widget] = set()
-        """Open permission and elicitation dialogs (closed when the agent goes away)."""
+        self._dialogs: list[PendingDialog] = []
+        """Agent requests waiting for the user, oldest first (see :meth:`_ask`)."""
         self._url_elicitations: dict[str, UrlElicitationScreen] = {}
         self.connection_state = "starting"
         """``starting``, ``connected`` or ``disconnected``."""
@@ -364,8 +376,6 @@ class SessionScreen(Screen[None]):
         """When the sidebar opens by itself (the ``sidebar`` setting)."""
         self._sidebar_toggled = False
         """The user opened or closed the sidebar in this tab: it no longer opens by itself."""
-        self._shown = asyncio.Event()
-        """Set when the screen is shown again (dialogs of a background tab wait for it)."""
         self._subagent_screens: dict[str, SubagentScreen] = {}
 
     # --- Layout ---------------------------------------------------------------------
@@ -778,56 +788,60 @@ class SessionScreen(Screen[None]):
         self.tab_bar.show_tabs(tabs, visible=visible)
 
     def on_screen_resume(self) -> None:
-        self._shown.set()
-
-    async def _until_shown(self) -> None:
-        """Wait until this tab is the one shown (dialogs of other tabs wait)."""
-        while self not in self.app.screen_stack:
-            self._shown.clear()
-            await self._shown.wait()
+        self._show_next_dialog()  # a dialog that waited for this tab
 
     @property
     def waiting(self) -> bool:
         """Whether the agent waits for the user (a permission or input dialog is open)."""
-        return bool(self._dialogs)
+        return any(not pending.answered for pending in self._dialogs)
 
     def attention(self, kind: AttentionKind, title: str, message: str = "") -> None:
         """Ask the app for the user's attention (bell, sound, notification)."""
         self.post_message(Attention(kind, f"{self.spec.name}: {title}", message, self))
 
     async def _ask[T](
-        self, screen: ModalScreen[T], default: T, alert: tuple[str, str] | None = None
+        self, screen: RequestDialog[T], default: T, alert: tuple[str, str] | None = None
     ) -> T:
         """Show a dialog and wait for its answer (``alert``: notification title and text).
 
-        If the agent cancels the request (``$/cancel_request``) or the connection ends,
-        the dialog is closed.
+        Dialogs of a tab are shown one at a time, oldest first, and only while the tab
+        is shown (the tab bar marks a tab with a waiting request). If the agent cancels
+        the request (``$/cancel_request``) or the connection ends, the request gets the
+        default answer and its dialog closes (or is never shown).
         """
-        loop = asyncio.get_running_loop()
-        future: asyncio.Future[T] = loop.create_future()
-        self._dialogs.add(screen)
-        title, text = alert or ("Input needed", "")
-        self.attention("question", title, text)
-        try:
-            await self._until_shown()
-        except asyncio.CancelledError:
-            self._dialogs.discard(screen)
-            raise
+        future: asyncio.Future[T] = asyncio.get_running_loop().create_future()
 
-        def done(result: T | None) -> None:
+        def answer(result: T | None) -> None:
+            pending.answered = True
             if not future.done():
                 future.set_result(result if result is not None else default)
 
-        self.app.push_screen(screen, callback=done)
+        def show() -> None:
+            self.app.push_screen(screen, callback=answer)
+
+        pending = PendingDialog(show, lambda: screen.respond(default))
+        screen.responder = answer
+        self._dialogs.append(pending)
+        title, text = alert or ("Input needed", "")
+        self.attention("question", title, text)
+        self._show_next_dialog()
         try:
             return await future
-        except asyncio.CancelledError:
-            if screen.is_attached:
-                screen.dismiss(default)
-            raise
         finally:
-            self._dialogs.discard(screen)
+            pending.answered = True
+            screen.respond(default)  # closes the dialog unless the user answered
+            self._dialogs.remove(pending)
+            self._show_next_dialog()
             self.post_message(TitleChanged())
+
+    def _show_next_dialog(self) -> None:
+        """Show the oldest waiting dialog, if the tab is shown and shows none."""
+        if self.closing or self not in self.app.screen_stack:
+            return
+        waiting = [pending for pending in self._dialogs if not pending.answered]
+        if waiting and not any(pending.shown for pending in waiting):
+            waiting[0].shown = True
+            waiting[0].show()
 
     async def create_elicitation(
         self, request: CreateElicitationRequest
@@ -874,10 +888,9 @@ class SessionScreen(Screen[None]):
         self.agent_log.add("incoming" if direction == "incoming" else "outgoing", text)
 
     def _close_dialogs(self) -> None:
-        for screen in list(self._dialogs):
-            if isinstance(screen, PermissionScreen | FormElicitationScreen | UrlElicitationScreen):
-                screen.cancel()
-        self._dialogs.clear()
+        """Give every waiting request its default answer (the agent went away)."""
+        for pending in list(self._dialogs):
+            pending.withdraw()
 
     def _show_auth(self, state: str, accounts: list[AuthAccount] | object) -> None:
         label = "not logged in" if state == "unauthenticated" else ""

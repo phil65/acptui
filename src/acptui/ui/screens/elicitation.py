@@ -18,8 +18,9 @@ from promptantic.textual import FormView
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.content import Content
-from textual.screen import ModalScreen
 from textual.widgets import Button, Static
+
+from acptui.ui.screens.request import RequestDialog
 
 
 if TYPE_CHECKING:
@@ -66,7 +67,7 @@ def cancelled_elicitation() -> CreateElicitationResponse:
     return CancelElicitationResponse()
 
 
-class FormElicitationScreen(ModalScreen["CreateElicitationResponse"]):
+class FormElicitationScreen(RequestDialog["CreateElicitationResponse"]):
     """A form for the requested schema, built and validated by promptantic."""
 
     DEFAULT_CSS = "FormElicitationScreen {" + DIALOG_CSS + "}"
@@ -118,11 +119,10 @@ class FormElicitationScreen(ModalScreen["CreateElicitationResponse"]):
 
     def cancel(self) -> None:
         """Close because the agent cancelled the request."""
-        if self.is_attached:
-            self.dismiss(CancelElicitationResponse())
+        self.respond(CancelElicitationResponse())
 
 
-class UrlElicitationScreen(ModalScreen["CreateElicitationResponse"]):
+class UrlElicitationScreen(RequestDialog["CreateElicitationResponse"]):
     """Asks the user to visit a URL (e.g. to sign in); closes when the agent reports completion."""
 
     DEFAULT_CSS = "UrlElicitationScreen {" + DIALOG_CSS + " #url { color: $text-accent; } }"
@@ -166,10 +166,8 @@ class UrlElicitationScreen(ModalScreen["CreateElicitationResponse"]):
 
     def complete(self) -> None:
         """The agent reported the elicitation complete."""
-        if self.is_attached:
-            self.dismiss(AcceptElicitationResponse())
+        self.respond(AcceptElicitationResponse())
 
     def cancel(self) -> None:
         """Close because the agent cancelled the request."""
-        if self.is_attached:
-            self.dismiss(CancelElicitationResponse())
+        self.respond(CancelElicitationResponse())

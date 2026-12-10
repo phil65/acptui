@@ -30,7 +30,8 @@ there is no v1 code path. AGPL-3.0-or-later; a few UI pieces are adapted from to
   - `app.py`: `AcpTui` app, command palette provider (`session_commands`).
   - `screens/session.py`: `SessionScreen` implements `AgentEvents`; routes updates by
     session id (`self.sessions`: main session + subagent sessions), runs the agent in a
-    worker, shows dialogs via `_ask` (closed on `$/cancel_request` / disconnect).
+    worker, shows dialogs via `_ask` (one per tab at a time, queued in `_dialogs`;
+    closed on `$/cancel_request` / disconnect).
   - `widgets/conversation.py`: `ConversationView` renders `Change`s in order from a
     queue (one render loop per view); `widgets/blocks.py` has one widget per entry
     kind; `diff.py`, `terminal.py`, `prompt.py` (editor + completion), `status.py`.
@@ -104,8 +105,10 @@ uv run acptui run demo        # try it
   handlers in order, and not awaiting keeps that order.
 - Markdown views sync to the full text (`StreamingMarkdown.sync`) instead of appending
   chunks: rendering lags behind the state.
-- Background tabs: a dialog of a tab that is not shown waits for it (`_until_shown`);
-  code that pushes screens for a session must go through `_ask`.
+- Agent dialogs (`ui/screens/request.py` `RequestDialog`): a tab shows one at a time,
+  only while it is shown (`_show_next_dialog`); code that pushes screens for an agent
+  request must go through `_ask`. Close them with `respond()`, never `dismiss()` from
+  outside: Textual's `dismiss` pops the top screen of the *shown* tab, whichever it is.
 - Commit hooks run ruff and ty (they stash unstaged changes: don't edit the tree while
   one runs); the test suite runs in the pre-push hook (`prek install` sets up both).
   `uv run pytest -n auto` runs it in parallel (under a minute, as CI does).
