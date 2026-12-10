@@ -256,6 +256,12 @@ def test_session_level_updates() -> None:
     assert state.usage.cost.amount == 0.5
     assert isinstance(state.entries[-1], NoticeEntry)
 
+    # usage_update is a patch: omitted fields stay, None clears
+    state.apply(UsageUpdate(size=None))
+    assert (state.usage.used, state.usage.size, state.usage.fraction) == (60, None, 0.0)
+    state.apply(UsageUpdate(cost=None, size=200))
+    assert (state.usage.used, state.usage.size, state.usage.cost) == (60, 200, None)
+
 
 def test_compactions() -> None:
     state = _state()

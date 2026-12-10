@@ -273,16 +273,16 @@ class CursorState:
 
 @dataclass(frozen=True)
 class Usage:
-    """Context window use and cost."""
+    """Context window use and cost, as far as the agent reported them."""
 
-    used: int
-    size: int
+    used: int | None = None
+    size: int | None = None
     cost: Cost | None = None
 
     @property
     def fraction(self) -> float:
         """Used part of the context window (0..1)."""
-        return self.used / self.size if self.size else 0.0
+        return self.used / self.size if self.used is not None and self.size else 0.0
 
 
 # --- Changes ------------------------------------------------------------------------
@@ -548,10 +548,13 @@ class SessionState:
                 self.title = update.title
                 return [SessionChanged("title")]
             case UsageUpdate():
-                cost = self.usage.cost if self.usage is not None else None
-                if is_set(update.cost):
-                    cost = update.cost
-                self.usage = Usage(update.used, update.size, cost)
+                # A patch: an omitted field keeps the last value, None clears it.
+                last = self.usage or Usage()
+                self.usage = Usage(
+                    update.used if is_set(update.used) else last.used,
+                    update.size if is_set(update.size) else last.size,
+                    update.cost if is_set(update.cost) else last.cost,
+                )
                 return [SessionChanged("usage")]
             case Notice():
                 description = update.description if is_set(update.description) else None

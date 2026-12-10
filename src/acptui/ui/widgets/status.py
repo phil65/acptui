@@ -97,7 +97,7 @@ class StatusBar(Horizontal):
                 )
         if (speed := speed_option(state.config_options)) and (label := faster_label(speed)):
             parts.append(Content(f"⚡ {label}").stylize("$text-accent"))
-        if (usage := state.usage) is not None and usage.size:
+        if (usage := state.usage) is not None and usage.used is not None and usage.size:
             used = f"{human_tokens(usage.used)}/{human_tokens(usage.size)}"
             style = (
                 "$text-error"
@@ -107,8 +107,8 @@ class StatusBar(Horizontal):
                 else ""
             )
             parts.append(Content.assemble(("ctx ", "$text-muted"), (used, style)))
-            if usage.cost is not None:
-                parts.append(Content(f"{usage.cost.amount:.2f} {usage.cost.currency}"))
+        if (usage := state.usage) is not None and usage.cost is not None:
+            parts.append(Content(f"{usage.cost.amount:.2f} {usage.cost.currency}"))
         if (turn := state.last_turn_usage) is not None:
             parts.append(
                 Content(f"turn {human_tokens(turn.total_tokens)} tok").stylize("$text-muted")
