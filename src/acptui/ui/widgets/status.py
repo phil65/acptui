@@ -1,4 +1,4 @@
-"""The status line: agent, session, activity, mode / model and context usage."""
+"""The status line: agent, session, activity, quota, mode / model and context usage."""
 
 from typing import TYPE_CHECKING
 
@@ -7,18 +7,26 @@ from textual.containers import Horizontal
 from textual.content import Content
 from textual.widgets import Static
 
+from acptui.protocol.quota import indicator
 from acptui.ui.render import human_tokens
 
 
 if TYPE_CHECKING:
     from textual.app import ComposeResult
 
+    from acptui.protocol.quota import MeterLevel, QuotaState
     from acptui.protocol.state import SessionState
 
 
 CONTEXT_WARNING = 0.7
 CONTEXT_CRITICAL = 0.9
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+QUOTA_STYLES: dict[MeterLevel | None, str] = {
+    "warning": "$text-warning",
+    "exceeded": "$text-error",
+    "unknown": "$text-muted",
+}
+"""Styles of the quota indicator by meter level (``ok``: plain)."""
 
 
 class StatusBar(Horizontal):
@@ -41,6 +49,8 @@ class StatusBar(Horizontal):
         self.state: SessionState | None = None
         self.account = ""
         """The agent's active account (from ``auth/status``), if known."""
+        self.quota: QuotaState | None = None
+        """The connection's quota snapshot (see :func:`~acptui.protocol.quota.indicator`)."""
         self._frame = 0
 
     def compose(self) -> ComposeResult:
@@ -85,6 +95,9 @@ class StatusBar(Horizontal):
         parts: list[Content] = []
         if self.account:
             parts.append(Content(self.account).stylize("$text-muted"))
+        if self.quota is not None and (quota := indicator(self.quota)) is not None:
+            style = QUOTA_STYLES.get(quota.level, "")
+            parts.append(Content.assemble(("quota ", "$text-muted"), (quota.text, style)))
         if state.background:
             parts.append(Content(f"⚙ {len(state.background)} bg").stylize("$text-accent"))
         for option in state.config_options:

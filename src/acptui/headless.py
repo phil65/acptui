@@ -22,6 +22,7 @@ if TYPE_CHECKING:
         CompleteElicitationNotification,
         CreateElicitationRequest,
         CreateElicitationResponse,
+        QuotaStatusUpdateNotification,
         RequestPermissionRequest,
         UpdateSessionNotification,
     )
@@ -54,6 +55,9 @@ class QuietEvents:
         pass
 
     def auth_status_update(self, notification: AuthStatusUpdateNotification) -> None:
+        pass
+
+    def quota_status_update(self, notification: QuotaStatusUpdateNotification) -> None:
         pass
 
     def ext_notification(self, method: str, params: JsonValue) -> None:

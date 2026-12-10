@@ -13,6 +13,7 @@ from acptui.ui.screens.elicitation import FormElicitationScreen, UrlElicitationS
 from acptui.ui.screens.log import LogScreen
 from acptui.ui.screens.permission import PermissionScreen
 from acptui.ui.screens.providers import ProviderEditScreen, ProvidersScreen, parse_headers
+from acptui.ui.screens.quota import QuotaScreen
 from acptui.ui.screens.session import ErrorPanel, SessionScreen, SubagentScreen
 from acptui.ui.widgets.blocks import (
     AgentMessageView,
@@ -282,6 +283,42 @@ async def test_providers_dialog(demo_spec: AgentSpec, workdir: Path) -> None:
         await pilot.click("#save")
         await until(pilot, lambda: app.screen is providers)
         await until(pilot, lambda: providers.providers["backup"].current is not None)
+
+
+async def test_quota_indicator_view_and_quota_exceeded(demo_spec: AgentSpec, workdir: Path) -> None:
+    app = AcpTui(Settings(), workdir, demo_spec)
+    async with app.run_test(size=SIZE) as pilot:
+        screen = await connected(pilot, app)
+
+        def status() -> str:
+            return str(screen.status.query_one("#status-right").render())
+
+        def notices() -> list[str]:
+            return [str(view.render()) for view in screen.query(NoticeView)]
+
+        await until(pilot, lambda: "quota 7d 64%" in status())  # the most-used meter
+        await pilot.press("f4")
+        await until(pilot, lambda: isinstance(app.screen, QuotaScreen))
+        body = str(app.screen.query_one("#quota-body").render())
+        assert "Plan usage  available" in body
+        assert "5-hour limit (5h)" in body
+        assert "$12.40 of $50.00" in body
+        assert "Not enabled for this account" in body
+        await pilot.press("r")
+        await pilot.press("escape")
+        await until(pilot, lambda: app.screen is screen)
+
+        await send(pilot, "/quota")
+        await until(pilot, lambda: stop_reason(screen) == "error")
+        await until(pilot, lambda: "quota Plan usage exhausted" in status())
+        await until(pilot, lambda: any("Quota exceeded" in n for n in notices()))
+        assert any("Plan usage: 5-hour limit · resets" in n for n in notices())
+
+        count = len(notices())
+        await send(pilot, "hello")  # refused with -32003 before it is inserted
+        await until(pilot, lambda: len(notices()) > count)
+        assert "Quota exceeded" in notices()[-1]
+        assert "5-hour limit reached" in notices()[-1]
 
 
 async def test_session_setup_from_settings(demo_spec: AgentSpec, workdir: Path) -> None:

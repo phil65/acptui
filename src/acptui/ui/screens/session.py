@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 from aclientp.exceptions import RequestError
 from aclientp.schema.v2 import (
+    QUOTA_EXCEEDED,
     AuthMethodAgent,
     AuthMethodTerminal,
     BooleanSessionConfigOption,
@@ -45,6 +46,7 @@ from acptui.protocol.connection import (
 )
 from acptui.protocol.content import content_markdown
 from acptui.protocol.prompt import PromptOptions, build_prompt, shell_block
+from acptui.protocol.quota import quota_error_detail
 from acptui.protocol.state import (
     EntryAdded,
     EntryChanged,
@@ -73,6 +75,7 @@ from acptui.ui.screens.elicitation import FormElicitationScreen, UrlElicitationS
 from acptui.ui.screens.log import LogScreen
 from acptui.ui.screens.permission import PermissionScreen, cancelled
 from acptui.ui.screens.providers import ProvidersScreen
+from acptui.ui.screens.quota import QuotaScreen
 from acptui.ui.widgets.blocks import SubagentView, ToolCallView  # noqa: TC001
 from acptui.ui.widgets.conversation import ConversationView
 from acptui.ui.widgets.files import FileTree  # noqa: TC001
@@ -93,6 +96,7 @@ if TYPE_CHECKING:
         CreateElicitationRequest,
         CreateElicitationResponse,
         PromptDelivery,
+        QuotaStatusUpdateNotification,
         RequestPermissionRequest,
         RequestPermissionResponse,
         SessionConfigOption,
@@ -107,6 +111,7 @@ if TYPE_CHECKING:
 
     from acptui.config import AgentSpec, DiffViewMode, SidebarMode, ToolExpand
     from acptui.history import History
+    from acptui.protocol.quota import QuotaState
     from acptui.protocol.state import Change, SessionActivity
     from acptui.recent import RecentSessions
     from acptui.shell import Shell, ShellCommand
@@ -287,6 +292,7 @@ class SessionScreen(Screen[None]):
         Binding("alt+z", "withdraw_prompt", "Withdraw"),
         Binding("f1", "help", "Help"),
         Binding("f2", "rename_session", "Rename", show=False),
+        Binding("f4", "quota", "Quota", show=False),
         Binding("f5", "restart", "Restart", show=False),
         Binding("alt+up", "block_cursor(-1)", "Blocks", show=False),
         Binding("alt+down", "block_cursor(1)", show=False),
@@ -533,8 +539,11 @@ class SessionScreen(Screen[None]):
                 )
                 self.status.agent = f"{connection.agent_name} {connection.agent_version}".strip()
                 self._set_connection_state("connected")
+                self.status.quota = connection.quota
                 if connection.supports_auth_status:
                     self.spawn(self._refresh_auth_status())
+                if connection.supports_quota:
+                    self.spawn(self._refresh_quota())
                 await self._start_session(self.resume_id)
                 await connection.wait_closed()
             if not self.closing:
@@ -596,6 +605,7 @@ class SessionScreen(Screen[None]):
         """Make ``session_id`` the shown session (a new state, or ``state``)."""
         if state is None:
             state = SessionState(session_id, str(self.cwd), replaying=replaying)
+        state.quota = self._quota()
         self.sessions[session_id] = state
         self.state = state
         self.status.state = state
@@ -702,7 +712,10 @@ class SessionScreen(Screen[None]):
         if state is None:
             parent = next((s for s in self.sessions.values() if session_id in s.subagents), None)
             state = SessionState(
-                session_id, str(self.cwd), parent_id=parent.session_id if parent else None
+                session_id,
+                str(self.cwd),
+                parent_id=parent.session_id if parent else None,
+                quota=self._quota(),
             )
             self.sessions[session_id] = state
         return state
@@ -845,6 +858,9 @@ class SessionScreen(Screen[None]):
         accounts = notification.accounts if is_set(notification.accounts) else []
         self._show_auth(notification.state, accounts)
 
+    def quota_status_update(self, notification: QuotaStatusUpdateNotification) -> None:
+        self.status.refresh_status()  # the snapshot is already in connection.quota
+
     def ext_notification(self, method: str, params: JsonValue) -> None:
         text = json.dumps(params, ensure_ascii=False)
         self.agent_log.add("info", f"extension notification {method}: {text}")
@@ -877,6 +893,16 @@ class SessionScreen(Screen[None]):
         response = await self._connection().auth_status()
         accounts = response.accounts if is_set(response.accounts) else []
         self._show_auth(response.state, list(accounts))
+
+    def _quota(self) -> QuotaState | None:
+        return self.connection.quota if self.connection is not None else None
+
+    async def _refresh_quota(self) -> None:
+        try:
+            await self._connection().refresh_quota()
+        except RequestError as exc:  # quota stays unknown; nothing else failed
+            self.agent_log.add("info", f"quota/status failed: {exc} ({exc.code})")
+        self.status.refresh_status()
 
     async def refresh_session_status(self) -> None:
         state = self.state
@@ -1032,7 +1058,10 @@ class SessionScreen(Screen[None]):
             response = await connection.prompt(state.session_id, blocks, delivery)
         except (RequestError, ConnectionError) as exc:
             changes = state.withdraw_pending(entry)
-            if not (isinstance(exc, RequestError) and exc.code == REQUEST_CANCELLED):
+            if isinstance(exc, RequestError) and exc.code == QUOTA_EXCEEDED:
+                detail = quota_error_detail(str(exc), exc.data, connection.quota)
+                changes += state.add_notice("error", "Quota exceeded", detail)
+            elif not (isinstance(exc, RequestError) and exc.code == REQUEST_CANCELLED):
                 changes += state.add_notice("error", "The agent rejected the prompt", str(exc))
             self._push(state, changes)
             return
@@ -1361,6 +1390,13 @@ class SessionScreen(Screen[None]):
             self.app.push_screen(ProvidersScreen(self.connection))
         else:
             self.notify("The agent has no configurable providers", timeout=2)
+
+    def action_quota(self) -> None:
+        """Show the agent's quota pools and meters."""
+        if self.connection is not None and self.connection.supports_quota:
+            self.app.push_screen(QuotaScreen(self.connection))
+        else:
+            self.notify("The agent does not report quota", timeout=2)
 
     def action_restart(self) -> None:
         """Restart the agent (and start a new session)."""

@@ -52,6 +52,7 @@ from aclientp.schema.v2 import (
     PromptRequest,
     PromptResponse,
     PromptSuggestionsCapabilities,
+    QuotaStatusRequest,
     ReplayFromStart,
     RequestPermissionRequest,
     RequestPermissionResponse,
@@ -80,6 +81,7 @@ from aclientp.ws_transport import connect_remote_transport
 import anyio
 
 import acptui
+from acptui.protocol.quota import QuotaState
 
 
 if TYPE_CHECKING:
@@ -96,6 +98,7 @@ if TYPE_CHECKING:
         CreateElicitationResponse,
         InitialSessionConfigOption,
         McpServer,
+        QuotaStatusUpdateNotification,
     )
     from anyio.abc import ByteReceiveStream, ByteSendStream, Process
 
@@ -148,6 +151,10 @@ class AgentEvents(Protocol):
         """The agent's authentication status changed."""
         ...
 
+    def quota_status_update(self, notification: QuotaStatusUpdateNotification) -> None:
+        """A new quota snapshot (already in :attr:`AgentConnection.quota`)."""
+        ...
+
     def ext_notification(self, method: str, params: JsonValue) -> None:
         """A custom (``_``-prefixed) notification."""
         ...
@@ -196,8 +203,9 @@ class UnsupportedProtocolError(AgentError):
 class _ClientHandler(Client):
     """Forwards the agent's requests and notifications to the UI."""
 
-    def __init__(self, events: AgentEvents) -> None:
+    def __init__(self, events: AgentEvents, quota: QuotaState) -> None:
         self._events = events
+        self._quota = quota
 
     async def session_update(self, params: UpdateSessionNotification) -> None:
         # Synchronous on purpose: updates are handled in their own tasks, which start
@@ -219,6 +227,10 @@ class _ClientHandler(Client):
 
     async def auth_status_update(self, params: AuthStatusUpdateNotification) -> None:
         self._events.auth_status_update(params)
+
+    async def quota_status_update(self, params: QuotaStatusUpdateNotification) -> None:
+        self._quota.replace(params.pools)
+        self._events.quota_status_update(params)
 
     async def ext_notification(self, method: str, params: JsonValue) -> None:
         self._events.ext_notification(method, params)
@@ -251,6 +263,8 @@ class AgentConnection:
         self._process: Process | None = None
         self.init: InitializeResponse | None = None
         """The agent's ``initialize`` response, once connected."""
+        self.quota = QuotaState()
+        """The connection's quota snapshot (``quota/status`` and ``quota/status_update``)."""
 
     # --- Lifecycle -------------------------------------------------------------------
 
@@ -265,7 +279,7 @@ class AgentConnection:
         async with AsyncExitStack() as stack:
             writer, reader = await self._open_transport(stack)
             conn = ClientSideConnection(
-                _ClientHandler(self._events), writer, reader, observers=[self._observe]
+                _ClientHandler(self._events, self.quota), writer, reader, observers=[self._observe]
             )
             stack.push_async_callback(conn.close)
             self._conn = conn
@@ -485,6 +499,11 @@ class AgentConnection:
         return self.supports("auth.status")
 
     @property
+    def supports_quota(self) -> bool:
+        """``quota/status`` (and ``quota/status_update``); unstable."""
+        return self.supports("quota")
+
+    @property
     def supports_providers(self) -> bool:
         """``providers/list``, ``providers/set`` and ``providers/disable``."""
         return self.supports("providers")
@@ -660,6 +679,12 @@ class AgentConnection:
     async def auth_status(self) -> AuthStatusResponse:
         """The agent's authentication state and accounts."""
         return await self.connection.auth_status(AuthStatusRequest())
+
+    async def refresh_quota(self) -> QuotaState:
+        """Fetch the quota snapshot (``quota/status``) into :attr:`quota`."""
+        response = await self.connection.quota_status(QuotaStatusRequest())
+        self.quota.replace(response.pools)
+        return self.quota
 
     async def list_providers(self) -> ListProvidersResponse:
         """The agent's configurable LLM providers."""

@@ -147,8 +147,8 @@ permissions, form and URL elicitation, plans, config options (modes, models),
 commands and skills, sessions (new, list, resume with replay, fork at cursors,
 close, delete, archive, status, options, title), subagent sessions and messages
 between sessions, auth (agent and terminal login, logout, status), LLM providers,
-prompt suggestions, compactions, background work, usage and cost, MCP servers,
-system prompts, additional directories and cancellation. The
+prompt suggestions, compactions, background work, usage and cost, quota status
+(unstable), MCP servers, system prompts, additional directories and cancellation. The
 [coverage table](https://phil65.github.io/acptui/spec-coverage/) maps each spec item
 to the code and the test.
 

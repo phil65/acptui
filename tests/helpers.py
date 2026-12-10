@@ -22,6 +22,7 @@ if TYPE_CHECKING:
         CompleteElicitationNotification,
         CreateElicitationRequest,
         CreateElicitationResponse,
+        QuotaStatusUpdateNotification,
         RequestPermissionRequest,
         UpdateSessionNotification,
     )
@@ -53,6 +54,7 @@ class RecordingEvents:
         self.elicitations: list[CreateElicitationRequest] = []
         self.completed: list[str] = []
         self.auth_updates: list[AuthStatusUpdateNotification] = []
+        self.quota_updates: list[QuotaStatusUpdateNotification] = []
         self.extensions: list[tuple[str, JsonValue]] = []
         self.form_answer: dict[str, str | int | float | bool | list[str]] = {"name": "acptui"}
 
@@ -96,6 +98,9 @@ class RecordingEvents:
 
     def auth_status_update(self, notification: AuthStatusUpdateNotification) -> None:
         self.auth_updates.append(notification)
+
+    def quota_status_update(self, notification: QuotaStatusUpdateNotification) -> None:
+        self.quota_updates.append(notification)
 
     def ext_notification(self, method: str, params: JsonValue) -> None:
         self.extensions.append((method, params))

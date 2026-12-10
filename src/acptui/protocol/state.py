@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
 from aclientp.schema.v2 import (
+    QUOTA_EXCEEDED,
     AgentMessage,
     AgentMessageChunk,
     AgentMessageCursorAnchor,
@@ -56,6 +57,8 @@ from aclientp.schema.v2 import (
 )
 from aclientp.schema.v2.base import is_set
 
+from acptui.protocol.quota import quota_error_detail
+
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -78,6 +81,7 @@ if TYPE_CHECKING:
         Usage as TurnUsage,
     )
 
+    from acptui.protocol.quota import QuotaState
     from acptui.shell import ShellCommand
 
 MessageRole = Literal["user", "agent", "thought", "session"]
@@ -380,6 +384,8 @@ class SessionState:
 
     They are not in :attr:`entries`: each joins the timeline where the agent inserts it.
     """
+    quota: QuotaState | None = None
+    """The connection's quota snapshot: names the limit of a ``-32003`` turn error."""
     _messages: dict[tuple[MessageRole, str], MessageEntry] = field(default_factory=dict)
     _compactions: dict[str, CompactionEntry] = field(default_factory=dict)
 
@@ -796,7 +802,10 @@ class SessionState:
                 self.last_error = error
                 if is_set(update.usage) and update.usage is not None:
                     self.last_turn_usage = update.usage
-                if stop == "error" or error is not None:
+                if error is not None and error.code == QUOTA_EXCEEDED:
+                    detail = quota_error_detail(error.message, error.data, self.quota)
+                    changes += self.add_notice("error", "Quota exceeded", detail)
+                elif stop == "error" or error is not None:
                     detail = error.message if error is not None else None
                     changes += self.add_notice("error", "The turn failed", detail)
                 elif stop == "cancelled":

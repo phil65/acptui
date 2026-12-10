@@ -737,6 +737,7 @@ A terminal UI for AI coding agents speaking **ACP v2**.
 | `ctrl+r` | Resume a session |
 | `ctrl+d` | Diff view: unified / split / auto |
 | `ctrl+l` | Agent log (stderr and protocol traffic) |
+| `f4` | Quota: the agent's usage limits and when they reset (if it reports them) |
 | `tab` | Focus the conversation; `enter` on a tool call toggles it, `x` cancels it |
 | `pageup` / `pagedown` | Scroll the conversation |
 | `alt+up` / `alt+down` | Blocks: `c` copy, `p` to prompt, `v` SVG, `m` maximize, `d` diagram |

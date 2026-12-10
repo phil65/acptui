@@ -23,6 +23,7 @@ Abbreviations: `conn` = `protocol/connection.py` (`AgentConnection`), `state` =
 | `$/cancel_request` (outgoing) | aclientp: cancelled calls send it (e.g. on quit) | A `test_quit_stops_the_agent` |
 | `$/cancel_request` (incoming): close the dialog of a withdrawn request | `session._ask` | AS `test_agent_cancelling_a_permission_request_closes_the_dialog` |
 | Errors (`-32000` auth required, other request errors) | `session._session_error`, notices, `spawn` | SC `test_authentication`; AS `test_auth_required_then_login` |
+| `-32003` Quota exceeded (unstable): `session/prompt` error or idle `state_update` error | "Quota exceeded" notice naming the pool and meter (labels from the snapshot) and the reset time (`quota.quota_error_detail`) | `test_quota.py`; SC `test_quota_status_updates_and_quota_exceeded`; AS `test_quota_indicator_view_and_quota_exceeded` |
 
 ## Client capabilities acptui advertises
 
@@ -47,6 +48,7 @@ Abbreviations: `conn` = `protocol/connection.py` (`AgentConnection`), `state` =
 | `session.delete` / `fork` / `archive` / `status` / `options` / `title` | Enable the matching actions | SC `test_capabilities_are_all_detected`, `test_session_management` |
 | `auth.status` | `auth/status` on connect, account in the status line | SC `test_authentication` |
 | `providers` | Providers dialog | SC `test_providers`; AS `test_providers_dialog` |
+| `quota` (unstable) | `quota/status` on connect, quota in the status line, `f4` quota view | SC `test_quota_status_updates_and_quota_exceeded`; AS `test_quota_indicator_view_and_quota_exceeded` |
 | `authMethods` (agent, terminal, unknown) | Palette "Log in: ..." for agent and terminal methods; unknown ones are listed | AS `test_auth_required_then_login` |
 
 ## Agent methods (client to agent)
@@ -57,6 +59,7 @@ Abbreviations: `conn` = `protocol/connection.py` (`AgentConnection`), `state` =
 | `auth/logout` | `conn.logout`, `session.logout` | same |
 | `auth/status` | `conn.auth_status` | same |
 | `providers/list` / `set` / `disable` | `conn.*_provider(s)`, `ui/screens/providers.py` | SC `test_providers`; AS `test_providers_dialog` |
+| `quota/status` (unstable; a failure leaves quota unknown, logged) | `conn.refresh_quota` into `conn.quota` (`protocol/quota.py` `QuotaState`), on connect and `r` in the quota view (`ui/screens/quota.py`) | SC `test_quota_status_updates_and_quota_exceeded`; AS `test_quota_indicator_view_and_quota_exceeded` |
 | `session/new` (cwd, MCP servers, system prompt, directories, initial config options) | `conn.new_session(SessionSetup)` | SC `test_session_setup_is_sent` |
 | `session/resume` with `replayFrom: start` (the listed title outlasts replayed ones) | `conn.resume_session`, `session._resume`, `acptui run --resume` | C `test_list_and_resume_with_replay`; A `test_new_and_resume_session`; AS `test_resume_keeps_the_title` |
 | `session/fork` (whole or at a cursor; the fork shows the timeline up to it) | `conn.fork_session`, `ForkScreen` (`ctrl+f`), `state.forked` | SC `test_session_management`; AS `test_fork_rename_and_session_list`; S `test_a_whole_fork_copies_the_timeline`, `test_a_fork_at_a_cursor_copies_what_comes_before_it` |
@@ -85,6 +88,7 @@ Abbreviations: `conn` = `protocol/connection.py` (`AgentConnection`), `state` =
 | `elicitation/create` unknown mode | Declined with a notice | (`session.create_elicitation`) |
 | `elicitation/complete` | Closes the URL dialog as accepted | SC `test_form_and_url_elicitation`; AS `test_url_dialog_closes_on_complete` |
 | `auth/status_update` | Account in the status line | SC `test_authentication`; AS `test_auth_required_then_login` |
+| `quota/status_update` (unstable): a full snapshot replacing the held one | `_ClientHandler` → `conn.quota`; status line: an exhausted pool, else the most-used meter (`quota.indicator`); unknown pool states count as unavailable | SC `test_quota_status_updates_and_quota_exceeded`; `test_quota.py` |
 | `session/update` | `session.session_update` → `SessionState.apply` per session id (see below) | all |
 | `_` extension notifications | Logged in the agent log | SC `test_extensions_and_command_permission`; AS `test_media_plans_notices_compaction_suggestions` |
 | `_` extension requests | Answered `-32601` (aclientp default) | — |

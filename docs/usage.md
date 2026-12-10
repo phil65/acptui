@@ -72,7 +72,15 @@ capability get the message as before (without `delivery`), and `tab` keeps movin
 focus.
 
 The status line shows the agent, the session title, whether the agent is working,
-the account, background work, mode and model, the context window and the cost.
+the account, the quota, background work, mode and model, the context window and the
+cost.
+
+Agents that report their quota (the unstable ACP `quota` capability) get a quota
+summary in the status line: the most-used meter by its window (`quota 5h 42%`, yellow
+from 80 % or when the agent warns, red at the limit), or `quota Plan usage exhausted`
+when a pool is used up. `f4` (or "Quota" in the palette) lists every pool and meter
+with what is used, the amounts and when each resets; `r` there asks the agent again.
+A prompt that fails on a limit (error `-32003`) shows which limit and when it resets.
 
 ### Keys
 
@@ -97,6 +105,7 @@ the account, background work, mode and model, the context window and the cost.
 | `f2` | Rename the session |
 | `ctrl+d` | Diff view: unified / split / auto |
 | `ctrl+l` | Agent log: stderr, and `t` for the protocol traffic |
+| `f4` | Quota: the agent's usage limits and when they reset (agents that report quota) |
 | `alt+up` / `alt+down` | Block cursor: select a block; `c` copy, `p` to the prompt, `v` save as SVG, `m` maximize, `d` diagram / source, `escape` back |
 | `ctrl+t` | New tab: pick an agent (and with `d` a directory) for another session |
 | `alt+left` / `alt+right` | Previous / next tab |

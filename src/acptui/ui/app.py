@@ -96,6 +96,7 @@ def session_commands(screen: SessionScreen) -> Iterator[tuple[str, str, Callable
     yield "Session options", "Mode, model and other options", screen.action_options
     yield "Cancel turn", "Cancel the running turn", screen.action_cancel_turn
     yield "LLM providers", "Configure the agent's LLM providers", screen.action_providers
+    yield "Quota", "Usage limits the agent reports (f4)", screen.action_quota
     yield "Toggle diff view", "Unified / split / auto", screen.action_toggle_diff
     yield "Agent log", "stderr and protocol traffic", screen.action_show_log
     yield "Restart agent", "Restart the agent process", screen.action_restart

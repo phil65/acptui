@@ -93,6 +93,7 @@ async def test_capabilities_are_all_detected(demo: tuple[AgentConnection, Record
     assert connection.supports_title
     assert connection.supports_auth_status
     assert connection.supports_providers
+    assert connection.supports_quota
     assert connection.supports_login
     assert connection.mcp_transports() == {"stdio", "http"}
     assert [m.method_id for m in connection.auth_methods] == ["demo-login", "demo-terminal"]
@@ -342,6 +343,46 @@ async def test_authentication(
         await connection.new_session()
         await connection.logout()
         await wait_for(lambda: events.auth_updates[-1].state == "unauthenticated")
+
+
+async def test_quota_status_updates_and_quota_exceeded(
+    demo: tuple[AgentConnection, RecordingEvents],
+) -> None:
+    connection, events = demo
+    quota = await connection.refresh_quota()
+    assert quota is connection.quota
+    assert [p.pool_id for p in quota.pools] == ["plan", "extra_usage", "credits"]
+    assert quota.pools[0].meters[0].used_percent == 42
+
+    state = await run(connection, events, "/echo hi")  # a turn uses quota: a new snapshot
+    await wait_for(lambda: bool(events.quota_updates))
+    assert connection.quota.pools[0].meters[0].used_percent == 49
+    state.quota = connection.quota
+
+    await connection.prompt(state.session_id, [TextContent(text="/quota")])
+    await wait_for(lambda: state.stop_reason == "error")
+    assert connection.quota.pools[0].state == "exhausted"  # the snapshot came first
+    notice = state.entries[-1]
+    assert isinstance(notice, NoticeEntry)
+    assert notice.title == "Quota exceeded"
+    assert notice.description is not None
+    assert "Plan usage: 5-hour limit · resets" in notice.description
+
+    with pytest.raises(RequestError) as exc_info:  # refused before it is inserted
+        await connection.prompt(state.session_id, [TextContent(text="hello")])
+    assert exc_info.value.code == -32003
+    assert exc_info.value.data == {
+        "poolId": "plan",
+        "meterId": "five_hour",
+        "resetsAt": connection.quota.pools[0].meters[0].resets_at,
+    }
+
+    updates = len(events.quota_updates)
+    state.stop_reason = None
+    await connection.prompt(state.session_id, [TextContent(text="/quota")])  # resets it
+    await wait_for(lambda: state.stop_reason == "end_turn")
+    await wait_for(lambda: len(events.quota_updates) > updates)
+    assert connection.quota.pools[0].state == "available"
 
 
 async def test_providers(demo: tuple[AgentConnection, RecordingEvents]) -> None:

@@ -3,13 +3,15 @@
 Run it with ``acptui run demo`` (or ``python -m acptui.demo`` as an agent command).
 Prompts select a script: ``/tour`` (default) shows streaming, thoughts, a plan, tool
 calls, a live terminal and a diff behind a permission request; ``/echo``, ``/slow``,
-``/fail`` and ``/crash`` exercise other paths. Nothing is ever written to disk.
+``/fail`` and ``/crash`` exercise other paths. It reports a quota that grows with each
+turn; ``/quota`` uses it up (the next prompt is refused, ``/quota`` again resets it).
+Nothing is ever written to disk.
 """
 
 import asyncio
 import contextlib
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 import os
 from pathlib import Path
 import sys
@@ -18,6 +20,7 @@ import uuid
 
 from aclientp.exceptions import RequestError
 from aclientp.schema.v2 import (
+    QUOTA_EXCEEDED,
     AgentAuthCapabilities,
     AgentCapabilities,
     AgentMessage,
@@ -96,6 +99,13 @@ from aclientp.schema.v2 import (
     ProviderCurrentConfig,
     ProviderInfo,
     ProvidersCapabilities,
+    QuotaCapabilities,
+    QuotaExceededErrorData,
+    QuotaMeter,
+    QuotaPool,
+    QuotaStatusRequest,
+    QuotaStatusResponse,
+    QuotaStatusUpdateNotification,
     ReplayComplete,
     RequestPermissionRequest,
     ResumeSessionRequest,
@@ -203,6 +213,7 @@ COMMANDS: list[AvailableCommand] = [
     Command(name="command", description="Ask permission to run a command"),
     Command(name="setup", description="Show what the client sent on session setup"),
     Command(name="cancel-tool", description="A tool call that can be cancelled"),
+    Command(name="quota", description="Use up the 5-hour quota (again: reset it)"),
 ]
 
 ANSWER = """\
@@ -358,6 +369,105 @@ class DemoSession:
         ]
 
 
+@dataclass
+class DemoQuota:
+    """The demo's quota: a plan with a 5-hour and a weekly window, and extra usage."""
+
+    start: datetime = field(default_factory=lambda: datetime.now(UTC).replace(microsecond=0))
+    five_hour: float = 42.0
+    weekly: float = 64.0
+    exhausted: bool = False
+
+    @property
+    def five_hour_reset(self) -> str:
+        """When the 5-hour window resets."""
+        return _rfc3339(self.start + timedelta(hours=2, minutes=13))
+
+    def use(self) -> None:
+        """A turn used some of the windows (never all of it)."""
+        if not self.exhausted:
+            self.five_hour = min(self.five_hour + 7, 97.0)
+            self.weekly = min(self.weekly + 1, 97.0)
+
+    def exhaust(self) -> None:
+        """The 5-hour window is used up."""
+        self.exhausted = True
+        self.five_hour = 100.0
+
+    def reset(self) -> None:
+        """A new 5-hour window."""
+        self.exhausted = False
+        self.five_hour = 0.0
+
+    def error_data(self) -> dict[str, str]:
+        """The data of the ``-32003`` error (wire names)."""
+        return {"poolId": "plan", "meterId": "five_hour", "resetsAt": self.five_hour_reset}
+
+    def pools(self) -> list[QuotaPool]:
+        """The snapshot."""
+        month = (self.start.replace(day=28) + timedelta(days=4)).replace(
+            day=1, hour=0, minute=0, second=0
+        )
+        five_hour_status = (
+            "exceeded" if self.exhausted else "warning" if self.five_hour >= 80 else "ok"  # noqa: PLR2004
+        )
+        return [
+            QuotaPool(
+                pool_id="plan",
+                label="Plan usage",
+                state="exhausted" if self.exhausted else "available",
+                meters=[
+                    QuotaMeter(
+                        meter_id="five_hour",
+                        label="5-hour limit",
+                        used_percent=self.five_hour,
+                        window="PT5H",
+                        resets_at=self.five_hour_reset,
+                        status=five_hour_status,
+                    ),
+                    QuotaMeter(
+                        meter_id="seven_day",
+                        label="Weekly limit",
+                        used_percent=self.weekly,
+                        window="P7D",
+                        resets_at=_rfc3339(self.start + timedelta(days=3, hours=4)),
+                        status="ok",
+                    ),
+                ],
+            ),
+            QuotaPool(
+                pool_id="extra_usage",
+                label="Extra usage",
+                description="Billed when the plan is used up",
+                state="available",
+                meters=[
+                    QuotaMeter(
+                        meter_id="monthly_cap",
+                        label="Monthly spend limit",
+                        used=12.4,
+                        limit=50,
+                        unit="USD",
+                        used_percent=24.8,
+                        window="P1M",
+                        resets_at=_rfc3339(month),
+                        status="ok",
+                    ),
+                ],
+            ),
+            QuotaPool(
+                pool_id="credits",
+                label="Credits",
+                state="unavailable",
+                description="Not enabled for this account",
+                meters=[],
+            ),
+        ]
+
+
+def _rfc3339(when: datetime) -> str:
+    return when.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
 class DemoAgent(Agent):
     """The scripted agent."""
 
@@ -377,6 +487,7 @@ class DemoAgent(Agent):
             ),
             "backup": ProviderInfo(provider_id="backup", supported=["openai"], required=False),
         }
+        self.quota = DemoQuota()
 
     # --- Lifecycle ------------------------------------------------------------------
 
@@ -423,6 +534,7 @@ class DemoAgent(Agent):
                 session=session,
                 auth=AgentAuthCapabilities(status=AuthStatusCapabilities()),
                 providers=ProvidersCapabilities(),
+                quota=QuotaCapabilities(),
             ),
             auth_methods=[
                 AuthMethodAgent(
@@ -638,6 +750,13 @@ class DemoAgent(Agent):
             AuthStatusUpdateNotification(state=state, accounts=accounts)
         )
 
+    async def quota_status(self, params: QuotaStatusRequest) -> QuotaStatusResponse:
+        return QuotaStatusResponse(pools=self.quota.pools())
+
+    async def _quota_changed(self) -> None:
+        notification = QuotaStatusUpdateNotification(pools=self.quota.pools())
+        await self.conn.quota_status_update(notification)
+
     async def list_providers(self, params: ListProvidersRequest) -> ListProvidersResponse:
         return ListProvidersResponse(providers=list(self.providers.values()))
 
@@ -662,6 +781,10 @@ class DemoAgent(Agent):
         delivery = params.delivery if is_set(params.delivery) else None
         if session.busy and delivery is None:
             raise RequestError.invalid_request({"details": "a turn is already running"})
+        text = "".join(b.text for b in params.prompt if isinstance(b, TextContent)).strip()
+        if self.quota.exhausted and not text.startswith("/quota"):
+            # Refused before the message is inserted: the error response of session/prompt.
+            raise RequestError(QUOTA_EXCEEDED, "5-hour limit reached", self.quota.error_data())
         if not session.busy:  # An idle session takes any prompt as a normal one
             message_id = await self._insert(session, params.prompt)
             await self._start_turn(session, params.prompt)
@@ -738,6 +861,9 @@ class DemoAgent(Agent):
                         session, IdleStateSessionUpdate(stop_reason="error", error=error)
                     )
                     return
+                case "/quota":
+                    if await self._quota_command(session):
+                        return
                 case "/crash":
                     sys.stderr.write("demo agent: simulated crash (exit code 3)\n")
                     sys.stderr.flush()
@@ -778,6 +904,8 @@ class DemoAgent(Agent):
                 UsageUpdate(used=12_345, size=200_000, cost=Cost(amount=0.01, currency="USD")),
             )
             await self._mark_cursor(session)
+            self.quota.use()
+            await self._quota_changed()
             usage = Usage(total_tokens=1500, input_tokens=1200, output_tokens=300)
             await self._send(
                 session,
@@ -786,6 +914,23 @@ class DemoAgent(Agent):
         except asyncio.CancelledError:
             await self._send(session, IdleStateSessionUpdate(stop_reason="cancelled"))
         await self._next_turn(session)
+
+    async def _quota_command(self, session: DemoSession) -> bool:
+        """``/quota``: use up the 5-hour window and fail the turn (``True``), or reset it."""
+        if self.quota.exhausted:
+            self.quota.reset()
+            await self._quota_changed()
+            await self._stream(session, "The 5-hour window was reset.")
+            return False
+        self.quota.exhaust()
+        await self._quota_changed()  # the snapshot first, then the error that names it
+        error = Error(
+            code=QUOTA_EXCEEDED,
+            message="5-hour limit reached",
+            data=QuotaExceededErrorData.model_validate(self.quota.error_data()),
+        )
+        await self._send(session, IdleStateSessionUpdate(stop_reason="error", error=error))
+        return True
 
     async def _mark_cursor(self, session: DemoSession) -> None:
         """Offer a fork point after the last agent message of the turn."""
