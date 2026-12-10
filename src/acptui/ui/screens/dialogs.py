@@ -129,6 +129,7 @@ class SessionListScreen(ModalScreen[str | None]):
         ):
             options.remove_option("more")
         for info in response.sessions:
+            known = info.session_id in self.sessions  # listed on an earlier page as well
             self.sessions[info.session_id] = info
             title = info.title if is_set(info.title) and info.title else info.session_id
             updated = info.updated_at if is_set(info.updated_at) and info.updated_at else ""
@@ -138,7 +139,10 @@ class SessionListScreen(ModalScreen[str | None]):
                 (flag, "$text-warning"),
                 ("\n  " + updated[:19].replace("T", " "), "$text-muted"),
             )
-            options.add_option(Option(label, id=f"s:{info.session_id}"))
+            if known:
+                options.replace_option_prompt(f"s:{info.session_id}", label)
+            else:
+                options.add_option(Option(label, id=f"s:{info.session_id}"))
         cursor = response.next_cursor if is_set(response.next_cursor) else None
         self._cursor = cursor
         if cursor is not None and response.sessions:

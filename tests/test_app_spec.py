@@ -507,3 +507,45 @@ async def test_permission_option_names_are_not_textual_markup() -> None:
         labels = [str(button.label) for button in app.screen.query(OptionButton)]
         assert labels == ["1 Allow [/x]"]
         assert app.return_code is None
+
+
+async def test_a_session_on_two_pages_is_listed_once(
+    demo_spec: AgentSpec, workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Paging may list a session again (it changed in between): one entry, the newer info."""
+    from aclientp.schema.v2 import ListSessionsResponse, SessionInfo
+
+    pages = {
+        None: ListSessionsResponse(
+            sessions=[SessionInfo(session_id="a", cwd=str(workdir), title="A")],
+            next_cursor="2",
+        ),
+        "2": ListSessionsResponse(
+            sessions=[
+                SessionInfo(session_id="a", cwd=str(workdir), title="A, renamed"),
+                SessionInfo(session_id="b", cwd=str(workdir), title="B"),
+            ]
+        ),
+    }
+    app = AcpTui(Settings(), workdir, demo_spec)
+    async with app.run_test(size=SIZE) as pilot:
+        screen = await connected(pilot, app)
+        assert screen.connection is not None
+
+        async def list_sessions(
+            cursor: str | None = None, *, archived: str | None = None
+        ) -> ListSessionsResponse:
+            return pages[cursor]
+
+        monkeypatch.setattr(screen.connection, "list_sessions", list_sessions)
+        listing = SessionListScreen(screen.connection)
+        await app.push_screen(listing)
+        options = listing.query_one("#sessions", OptionList)
+        await until(pilot, lambda: options.option_count == 2)  # "a" and "load more"
+        listing.load()
+        await until(pilot, lambda: "b" in listing.sessions)
+        await pilot.pause()
+        ids = [options.get_option_at_index(i).id for i in range(options.option_count)]
+        assert ids == ["s:a", "s:b"]
+        assert "A, renamed" in str(options.get_option("s:a").prompt)
+        assert app.return_code is None
