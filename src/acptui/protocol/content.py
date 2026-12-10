@@ -1,7 +1,7 @@
 """Rendering v2 content blocks as Markdown, for every block kind."""
 
 import base64
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 from urllib.parse import unquote
 
@@ -20,7 +20,6 @@ from aclientp.schema.v2.base import is_set
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from pathlib import Path
 
     from aclientp.schema.v2 import ContentBlock
 
@@ -88,10 +87,23 @@ def _b64_size(data: str) -> int:
 
 
 def relative_display(path: str, cwd: str | Path) -> str:
-    """A path (or ``file://`` URI, percent-decoded) relative to ``cwd`` if inside it, else as is."""
-    raw = unquote(path.removeprefix("file://")) if path.startswith("file://") else path
-    root = str(cwd).rstrip("/") + "/"
-    return raw[len(root) :] if raw.startswith(root) else raw
+    """A path (or ``file://`` URI, percent-decoded) relative to ``cwd`` if inside it, else as is.
+
+    Compares paths, not strings: on Windows ``file:///C:/work/x`` lies inside the working
+    directory ``C:/work`` (drive letters, separators).
+    """
+    if path.startswith("file://"):
+        try:
+            target = Path.from_uri(path)
+        except ValueError:  # not an absolute local file URI
+            return unquote(path.removeprefix("file://"))
+        shown = str(target)
+    else:
+        target, shown = Path(path), path
+    try:
+        return str(target.relative_to(cwd))
+    except ValueError:
+        return shown
 
 
 def for_user(block: ContentBlock) -> bool:

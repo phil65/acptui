@@ -105,3 +105,19 @@ def test_an_unreadable_image_is_linked(workdir: Path) -> None:
     finally:
         image.chmod(0o644)
     assert isinstance(blocks[1], ResourceLink)  # raised PermissionError
+
+
+def test_relative_display() -> None:
+    from pathlib import Path
+
+    from acptui.protocol.content import relative_display
+
+    work = Path("/work").resolve()
+    inside = work / "src" / "a b.py"
+    assert relative_display(inside.as_uri(), work) == str(Path("src", "a b.py"))
+    assert relative_display(str(inside), work) == str(Path("src", "a b.py"))
+    outside = Path("/elsewhere/x.txt").resolve()
+    assert relative_display(outside.as_uri(), work) == str(outside)
+    assert relative_display("relative/x.txt", work) == "relative/x.txt"
+    unc = relative_display("file://host/share/x.txt", work)  # a UNC path on Windows
+    assert unc in {"host/share/x.txt", r"\\host\share\x.txt"}
