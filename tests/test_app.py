@@ -345,3 +345,24 @@ async def test_agent_and_shell_text_is_not_textual_markup(
         label = screen.query_one("#shell-context")
         assert "$ echo '[/x]' (exit 0)" in str(label.render())
         assert app.return_code is None
+
+
+async def test_a_cut_title_keeps_a_gap_before_the_status_right_side(
+    demo_spec: AgentSpec, workdir: Path
+) -> None:
+    import io
+
+    from rich.console import Console
+
+    app = AcpTui(Settings(), workdir, demo_spec)
+    async with app.run_test(size=(110, 30)) as pilot:
+        screen = await connected(pilot, app)
+        await send(pilot, "/echo a title far too long for the status line of this terminal")
+        await until(pilot, lambda: stop_reason(screen) == "end_turn")
+        await pilot.pause()
+        console = Console(width=110, file=io.StringIO(), record=True, color_system=None)
+        console.print(app.screen._compositor.render_update(full=True))
+        line = next(
+            row for row in console.export_text().splitlines() if "Demo agent" in row and "…" in row
+        )
+        assert "…  quota" in line  # was "…quota": the cut title ran into the right side

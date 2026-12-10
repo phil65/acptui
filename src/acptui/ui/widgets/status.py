@@ -38,7 +38,7 @@ class StatusBar(Horizontal):
         background: $panel;
         padding: 0 1;
         #status-left { width: 1fr; text-wrap: nowrap; text-overflow: ellipsis; }
-        #status-right { width: auto; text-wrap: nowrap; }
+        #status-right { width: auto; text-wrap: nowrap; padding-left: 2; }
     }
     """
 
