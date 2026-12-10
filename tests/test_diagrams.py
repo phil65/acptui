@@ -332,10 +332,15 @@ async def test_demo_diagrams_render_as_text(demo_spec: AgentSpec, workdir: Path)
         def mermaid_fences() -> list[MermaidFence]:
             return [fence for fence in message.query(MermaidFence) if fence.mermaid]
 
-        # The view renders behind the session state: wait for the second fence
-        await until(pilot, lambda: len(mermaid_fences()) == 2)
+        def all_shown(mode: str) -> bool:
+            # Queried afresh each time: the message re-renders (e.g. at the end of the turn)
+            # and replaces its fences, so kept references would never change (flaky in CI).
+            fences = mermaid_fences()
+            return len(fences) == 2 and all(fence.shown == mode for fence in fences)
+
+        # The view renders behind the session state: wait for both fences, drawn as text
+        await until(pilot, lambda: all_shown("text"))
         fences = mermaid_fences()
-        await until(pilot, lambda: all(fence.shown == "text" for fence in fences))
         drawn = [str(fence.query_one("#code-content", Label).render()) for fence in fences]
         assert "acptui" in drawn[0]
         assert "session/prompt" in drawn[1]
@@ -346,13 +351,13 @@ async def test_demo_diagrams_render_as_text(demo_spec: AgentSpec, workdir: Path)
         await pilot.press("alt+up")
         assert conversation.block_cursor is message
         await pilot.press("d")
-        assert all(fence.show_source and fence.shown == "source" for fence in fences)
+        assert all(fence.show_source and fence.shown == "source" for fence in mermaid_fences())
         await pilot.press("d")
-        await until(pilot, lambda: all(fence.shown == "text" for fence in fences))
+        await until(pilot, lambda: all_shown("text"))
 
         # The setting applies at once
         app.post_message(
             SettingsChanged(with_value(app.settings, "diagrams", "source"), "diagrams")
         )
-        await until(pilot, lambda: all(fence.shown == "source" for fence in fences))
+        await until(pilot, lambda: all_shown("source"))
         assert diagram_mode() == "source"

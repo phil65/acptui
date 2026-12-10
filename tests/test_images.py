@@ -91,13 +91,21 @@ async def test_images_in_messages_and_tool_calls(
                 assert pixels.size.height > 0
 
 
-async def test_a_broken_image_shows_why(demo_spec: AgentSpec, workdir: Path) -> None:
-    app = AcpTui(Settings(), workdir, demo_spec)
-    async with app.run_test(size=SIZE) as pilot:
-        screen = await connected(pilot, app)
-        view = ImageView(base64.b64encode(b"nope").decode(), "image/png", uri="https://x/y.png")
-        await screen.conversation.mount(view)
-        await until(pilot, lambda: view.query(".image-caption"))  # composed (slow under xdist)
+async def test_a_broken_image_shows_why() -> None:
+    # The widget alone: mounted into a live conversation, the session's own updates could
+    # rebuild the conversation and drop it (the caption then never appeared, flaky in CI).
+    from textual.app import App, ComposeResult
+
+    view = ImageView(
+        base64.b64encode(b"nope").decode(), "image/png", uri="https://x/y.png", mode="halfcell"
+    )
+
+    class ImageApp(App[None]):
+        def compose(self) -> ComposeResult:
+            yield view
+
+    async with ImageApp().run_test(size=SIZE) as pilot:
+        await until(pilot, lambda: view.query(".image-caption"))
         caption = str(view.query_one(".image-caption").render())
         assert "https://x/y.png" in caption
         assert "cannot decode" in caption
