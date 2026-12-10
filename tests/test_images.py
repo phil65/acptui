@@ -33,6 +33,16 @@ def test_decode_scales_large_images_down() -> None:
     assert image.size == (1600, 400)
 
 
+def test_decode_reports_a_corrupt_png() -> None:
+    """Pillow raises SyntaxError for a broken PNG chunk: shown as a reason, not raised."""
+    import struct
+
+    raw = bytearray(base64.b64decode(_png((64, 64))))
+    length = raw.index(b"IDAT") - 4
+    raw[length : length + 4] = struct.pack(">I", 4)
+    assert decode(base64.b64encode(bytes(raw)).decode()) == "cannot decode: SyntaxError"
+
+
 def test_decode_reports_bad_data() -> None:
     assert decode("not base64!") == "invalid base64 data"
     assert str(decode(base64.b64encode(b"GIF89a broken").decode())).startswith("cannot decode")

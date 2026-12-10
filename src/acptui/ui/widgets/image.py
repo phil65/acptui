@@ -81,7 +81,7 @@ def resolved_image_mode() -> ImageMode:
 
 def decode(data: str) -> PILImage | str:
     """The image in base64 ``data``, scaled down if large, or why it cannot be shown."""
-    from PIL import Image, UnidentifiedImageError
+    from PIL import Image
 
     if len(data) * 3 // 4 > MAX_BYTES:
         return "too large to show"
@@ -92,7 +92,7 @@ def decode(data: str) -> PILImage | str:
     try:
         image = Image.open(io.BytesIO(raw))
         image.load()
-    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as exc:
+    except Exception as exc:  # noqa: BLE001 - agent data: OSError, ValueError, SyntaxError, ...
         return f"cannot decode: {type(exc).__name__}"
     if max(image.size) > MAX_PIXELS:
         image.thumbnail((MAX_PIXELS, MAX_PIXELS))
