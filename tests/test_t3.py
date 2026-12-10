@@ -212,6 +212,27 @@ async def test_t3_tui_demo_approval_switch_and_send() -> None:
         assert sidebar.has_class("-hidden")
 
 
+def test_threads_of_a_group_are_newest_first() -> None:
+    ws = WorkspaceState()
+    snap = ShellSnapshot(
+        kind="snapshot",
+        snapshot=ShellSnapshotData(
+            snapshot_sequence=1,
+            projects=[ProjectShell(id="p1", title="acptui", workspace_root="/srv/acptui")],
+            threads=[
+                ThreadShell(
+                    id="a", project_id="p1", title="Old", updated_at="2026-01-01T00:00:00Z"
+                ),
+                ThreadShell(
+                    id="b", project_id="p1", title="New", updated_at="2026-02-01T00:00:00Z"
+                ),
+            ],
+        ),
+    )
+    ws.apply_shell(snap)
+    assert [t.id for t in ws.sorted_threads()] == ["b", "a"]
+
+
 async def test_agent_text_in_items_is_not_textual_markup() -> None:
     """Tool output and approval reasons with ``[/x]`` show as they are (no MarkupError)."""
     from textual.app import App

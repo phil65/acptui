@@ -281,15 +281,15 @@ class WorkspaceState:
                     continue
             rows.append(thread)
 
-        def sort_key(t: ThreadShell) -> tuple[int, int, int, str]:
+        def sort_key(t: ThreadShell) -> tuple[int, int, int]:
             waiting = 0 if thread_needs_attention(t) else 1
             pinned = 0 if t.pinned_at else 1
             running = 0 if thread_is_running(t) else 1
-            # Reverse lexicographical ISO timestamp via negative ordinal isn't needed if we
-            # sort in two passes; instead we sort descending by timestamp first.
-            return (waiting, pinned, running, t.id)
+            # No unique tie-breaker here: the stable sort keeps the newest-first order of
+            # the first pass within each group.
+            return (waiting, pinned, running)
 
-        rows.sort(key=lambda t: t.updated_at or t.created_at or "", reverse=True)
+        rows.sort(key=lambda t: (t.updated_at or t.created_at or "", t.id), reverse=True)
         rows.sort(key=sort_key)
         return rows
 
