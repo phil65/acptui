@@ -26,6 +26,7 @@ from collections.abc import Mapping, Sequence
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import sys
 import tomllib
@@ -33,7 +34,14 @@ from typing import Literal
 
 from aclientp.schema.v2 import EnvVariable, HttpHeader, McpServerHttp, McpServerStdio
 import platformdirs
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 
 DiffViewMode = Literal["unified", "split", "auto"]
@@ -390,13 +398,20 @@ class UserAgent(BaseModel):
     description: str = ""
     options: dict[str, str | bool] = Field(default_factory=dict)
 
+    @field_validator("command")
+    @classmethod
+    def _check_command(cls, command: str | Sequence[str] | None) -> str | Sequence[str] | None:
+        if isinstance(command, str):
+            split_command(command)  # a clear error for an unbalanced quote
+        return command
+
     def to_spec(self, agent_id: str) -> AgentSpec:
         """Build the agent spec."""
         match self.command:
             case None:
                 command: tuple[str, ...] = ()
             case str():
-                command = tuple(self.command.split())
+                command = tuple(split_command(self.command))
             case _:
                 command = tuple(self.command)
         return AgentSpec(
@@ -607,6 +622,28 @@ def load_settings(path: Path | None = None) -> Settings:
     except (tomllib.TOMLDecodeError, ValidationError, OSError) as exc:
         msg = f"invalid config file {path}: {exc}"
         raise ConfigError(msg) from exc
+
+
+def split_command(command: str, *, posix: bool | None = None) -> list[str]:
+    r"""Split a command line into arguments like a shell does (quotes group, ``\`` escapes).
+
+    On Windows (``posix=False``; default: the platform's) backslashes are path separators:
+    ``"C:\Program Files\agent.exe" --flag`` gives the path without its quotes (quotes
+    only group whole arguments there: ``--name="a b"`` is two words).
+
+    Raises:
+        ValueError: A quote is not closed.
+    """
+    if posix is None:
+        posix = os.name != "nt"
+    try:
+        words = shlex.split(command, posix=posix)
+    except ValueError as exc:
+        msg = f"Cannot split the command {command!r}: {str(exc).lower()}"
+        raise ValueError(msg) from exc
+    if posix:
+        return words
+    return [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w for w in words]
 
 
 def command_spec(command: Sequence[str]) -> AgentSpec:

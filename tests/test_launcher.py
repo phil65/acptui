@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING
 
-from textual.widgets import Button, OptionList
+from textual.widgets import Button, Input, OptionList
 
 from acptui.config import Settings, load_settings
 from acptui.ui.app import AcpTui
@@ -101,3 +101,24 @@ async def test_pin_and_unpin_in_the_picker_and_the_details(workdir: Path, tmp_pa
         await pilot.pause(0.1)
         assert load_settings(config).pinned_agents == []
         assert None not in option_ids(picker)  # no separator without pinned agents
+
+
+async def test_custom_command_is_split_like_a_shell(workdir: Path, tmp_path: Path) -> None:
+    app = AcpTui(Settings(), workdir, config_file=tmp_path / "config.toml")
+    async with app.run_test(size=SIZE) as pilot:
+        picker = app.screen
+        assert isinstance(picker, AgentPicker)
+        custom = picker.query_one("#custom", Input)
+        custom.value = 'agent "oops'
+        custom.focus()
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app.screen is picker  # a clear error, no tab
+        assert not app.tabs
+        assert any("no closing quotation" in str(n.message) for n in app._notifications)
+
+        custom.value = "'/no such/agent' --name \"a b\""
+        await pilot.press("enter")
+        await until(pilot, lambda: len(app.tabs) == 1)
+        assert app.tabs["session-1"].spec.command == ("/no such/agent", "--name", "a b")
+        await app.action_quit()

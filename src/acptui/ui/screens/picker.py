@@ -15,7 +15,7 @@ from textual.screen import Screen
 from textual.widgets import Footer, Input, OptionList, Static
 from textual.widgets.option_list import Option
 
-from acptui.config import command_spec, url_spec
+from acptui.config import command_spec, split_command, url_spec
 from acptui.recent import RecentSession  # noqa: TC001
 from acptui.ui.render import pill
 
@@ -232,8 +232,18 @@ class AgentPicker(Screen[None]):
         value = event.value.strip()
         if not value:
             return
-        spec = url_spec(value) if "://" in value else command_spec(value.split())
-        self.post_message(self.Picked(spec, self.cwd))
+        if "://" in value:
+            self.post_message(self.Picked(url_spec(value), self.cwd))
+            return
+        try:
+            command = split_command(value)
+        except ValueError as exc:
+            self.notify(str(exc), title="Custom agent", severity="error", markup=False)
+            return
+        if not command or not command[0]:
+            self.notify("No command to run", title="Custom agent", severity="error")
+            return
+        self.post_message(self.Picked(command_spec(command), self.cwd))
 
     def action_custom(self) -> None:
         """Focus the command input."""

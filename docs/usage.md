@@ -39,8 +39,9 @@ whether it speaks ACP v2, and actions to install it and to log in (they run in t
 terminal, acptui steps aside meanwhile). `t` tests the agent: acptui starts it once,
 runs `initialize` (no session) and shows the protocol version it negotiated; the picker
 remembers the result. acptui never starts an agent on its own to find out. `d` changes the project directory, `c` takes
-a command or URL of an agent that is not listed, and `r` lists recent sessions of every
-agent and directory, to resume one in a new tab.
+a command or URL of an agent that is not listed (split like a shell does: quote paths
+with spaces), and `r` lists recent sessions of every agent and directory, to resume one
+in a new tab.
 
 ### Pinned agents
 
@@ -354,7 +355,7 @@ notes = "~/notes"
 
 [agents.my-agent]                  # new agents, or overrides of built-in ones
 name = "My agent"
-command = ["my-agent", "--acp"]
+command = ["my-agent", "--acp"]    # or one string, split like a shell does
 env = { MY_FLAG = "1" }            # ${VAR} expands from the environment
 options = { model = "fast" }
 
