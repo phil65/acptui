@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from aclientp.schema.v2 import Content as ToolContent, Diff, PlanItems, PlanMarkdown, TextContent
 from aclientp.schema.v2.base import is_set
 
-from acptui.protocol.content import content_markdown, escape_markdown
+from acptui.protocol.content import code_span, content_markdown, escape_markdown
 from acptui.protocol.state import (
     CompactionEntry,
     MessageEntry,
@@ -93,7 +93,7 @@ def entry_markdown(entry: Entry, cwd: str) -> str:  # noqa: PLR0911
             return text + (f"\n\n{entry.description}" if entry.description else "")
         case ShellEntry(command=command):
             output = command.output.decode("utf-8", errors="replace")
-            return f"**Shell:** `$ {command.command}`\n\n" + fence(output)
+            return f"**Shell:** {code_span(f'$ {command.command}')}\n\n" + fence(output)
 
 
 def session_markdown(state: SessionState, agent: str) -> str:

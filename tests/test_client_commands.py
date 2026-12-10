@@ -38,6 +38,16 @@ def test_markdown_export_of_a_local_timeline() -> None:
     assert "**Warning:** Careful\\_now\n\n> a \\*plain\\* note" in text
 
 
+def test_markdown_export_of_a_shell_command_with_backticks() -> None:
+    from acptui.protocol.export import entry_markdown
+    from acptui.protocol.state import ShellEntry
+    from acptui.shell import ShellCommand
+
+    command = ShellCommand("echo `date`", "/work", bytearray(b"today\n"), exit_code=0)
+    text = entry_markdown(ShellEntry(command), "/work")
+    assert text.startswith("**Shell:** `` $ echo `date` ``\n\n```\ntoday\n```")
+
+
 async def test_client_commands(
     demo_spec: AgentSpec, workdir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
