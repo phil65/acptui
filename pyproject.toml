@@ -30,7 +30,7 @@ classifiers = [
 ]
 dependencies = [
   # Only add below (Copier)
-  "aclientp[websocket]>=0.15.0",  # 0.15: usage_update patches (schema v2.0.0-beta.6)
+  "aclientp[websocket]>=0.16.0",  # 0.16: lazy exports (schema.v2 without the v1 models); 0.15: schema v2.0.0-beta.6
   "aiohttp>=3.14.5",
   "anyio>=4.16.0",
   "frizbee>=0.13.0",
