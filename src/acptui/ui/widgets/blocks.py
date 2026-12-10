@@ -23,7 +23,7 @@ from textual.content import Content
 from textual.events import Click  # noqa: TC002
 from textual.message import Message
 from textual.reactive import reactive
-from textual.widgets import Collapsible, Markdown, Static
+from textual.widgets import Collapsible, Static
 
 from acptui.protocol.content import content_markdown, describe_block, for_user, relative_display
 from acptui.protocol.state import (
@@ -50,7 +50,6 @@ if TYPE_CHECKING:
     from aclientp.schema.v2 import ContentBlock, ToolCallContent
     from textual.app import ComposeResult
     from textual.widget import Widget
-    from textual.widgets.markdown import MarkdownStream
 
     from acptui.config import DiffViewMode, ToolExpand
     from acptui.protocol.state import Entry, SessionState
@@ -102,17 +101,28 @@ class UserMessageView(Static):
 
 
 class StreamingMarkdown(AgentMarkdown):
-    """Markdown that streams appended text, starting only after its initial content is shown.
+    """Markdown that streams appended text.
 
-    ``Markdown`` renders its initial content in an async mount handler; text streamed
-    before that finished would be overwritten.
+    All text goes through ``Markdown.append`` from an empty document, one call at a
+    time under a lock (text that arrives meanwhile is batched), working around two
+    Textual 8.2 bugs that garble code fences (a closing fence parsed as an opening
+    one):
+
+    - ``Markdown.update`` (also used for the initial content) makes the next
+      ``append`` re-parse from the last line instead of the last block's start, so a
+      code fence still open at that point loses its opening line;
+    - ``MarkdownStream.stop`` can start an ``append`` while a shielded one still runs.
     """
 
     def __init__(self, markdown: str, *, classes: str | None = None) -> None:
-        super().__init__(markdown, classes=classes)
+        super().__init__(classes=classes)
         self.final = False
         self._ready = asyncio.Event()
-        self._stream: MarkdownStream | None = None
+        self._lock = asyncio.Lock()
+        self._pending = markdown
+        """Text to append that is not shown yet."""
+        self._replacement: str | None = None
+        """Text to show instead of everything (then ``_pending`` follows it)."""
         self._shown = markdown
 
     async def sync(self, markdown: str) -> None:
@@ -133,31 +143,41 @@ class StreamingMarkdown(AgentMarkdown):
             await self.replace_text(markdown)
 
     def on_mount(self) -> None:
-        # Markdown's own mount handler (which shows the initial content) runs after
-        # this one, in the same message: become ready once the message is processed.
-        self.call_next(self._ready.set)
+        # Markdown's own mount handler (which shows the empty document) runs after
+        # this one, in the same message: show the text once the message is processed.
+        self.call_next(self._show_initial)
+
+    async def _show_initial(self) -> None:
+        self._ready.set()
+        await self._flush()
 
     async def append_text(self, text: str) -> None:
         """Append streamed text."""
-        await self._ready.wait()
-        if self._stream is None:
-            self._stream = Markdown.get_stream(self)
-        await self._stream.write(text)
+        self._pending += text
+        await self._flush()
 
     async def replace_text(self, text: str) -> None:
         """Replace all text."""
-        await self._ready.wait()
-        await self._stop_stream()
-        await self.update(text)
+        self._replacement = text
+        self._pending = ""
+        await self._flush()
 
-    async def _stop_stream(self) -> None:
-        if self._stream is not None:
-            stream, self._stream = self._stream, None
-            await stream.stop()
+    async def _flush(self) -> None:
+        """Show what is queued (in order: the queue is changed only synchronously)."""
+        await self._ready.wait()
+        async with self._lock:
+            replacement, self._replacement = self._replacement, None
+            pending, self._pending = self._pending, ""
+            if replacement is not None:
+                with self.app.batch_update():
+                    await self.update("")
+                    await self.append(replacement + pending)
+            elif pending:
+                await self.append(pending)
 
     async def finish(self) -> None:
-        """Flush streamed text: the message is complete (unclosed diagrams are drawn now)."""
-        await self._stop_stream()
+        """Show all streamed text: the message is complete (unclosed diagrams are drawn now)."""
+        await self._flush()
         if not self.final:
             self.final = True
             for fence in self.query(MermaidFence):
