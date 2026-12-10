@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from aclientp.schema.v2 import (
+    OVERLOADED,
     QUOTA_EXCEEDED,
     Error,
     IdleStateSessionUpdate,
@@ -219,6 +220,17 @@ def test_a_turn_failing_on_quota_names_the_limit() -> None:
     other.apply(IdleStateSessionUpdate(stop_reason="error", error=Error(code=-32603, message="x")))
     assert isinstance(other.entries[-1], NoticeEntry)
     assert other.entries[-1].title == "The turn failed"
+
+
+def test_a_turn_failing_as_overloaded_says_to_retry() -> None:
+    state = SessionState("s", "/")
+    error = Error(code=OVERLOADED, message="Upstream model is overloaded")
+    state.apply(IdleStateSessionUpdate(stop_reason="error", error=error))
+    notice = state.entries[-1]
+    assert isinstance(notice, NoticeEntry)
+    assert notice.severity == "warning"
+    assert notice.title == "The agent is overloaded: try again later"
+    assert notice.description == "Upstream model is overloaded"
 
 
 def test_quota_view_text() -> None:

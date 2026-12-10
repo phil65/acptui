@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
 from aclientp.schema.v2 import (
+    OVERLOADED,
     QUOTA_EXCEEDED,
     AgentMessage,
     AgentMessageChunk,
@@ -94,6 +95,9 @@ ANCHOR_ROLES: dict[str, MessageRole] = {
     "session_message": "session",
 }
 """The message role of each message cursor anchor type."""
+
+OVERLOADED_TITLE = "The agent is overloaded: try again later"
+"""Notice title of a ``-32004`` (Overloaded) error: temporary, the request may be retried."""
 
 MAX_TERMINAL_BYTES = 512 * 1024
 """Terminal output kept per terminal; older bytes are dropped."""
@@ -805,6 +809,8 @@ class SessionState:
                 if error is not None and error.code == QUOTA_EXCEEDED:
                     detail = quota_error_detail(error.message, error.data, self.quota)
                     changes += self.add_notice("error", "Quota exceeded", detail)
+                elif error is not None and error.code == OVERLOADED:
+                    changes += self.add_notice("warning", OVERLOADED_TITLE, error.message)
                 elif stop == "error" or error is not None:
                     detail = error.message if error is not None else None
                     changes += self.add_notice("error", "The turn failed", detail)

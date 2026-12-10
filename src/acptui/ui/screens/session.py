@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 from aclientp.exceptions import RequestError
 from aclientp.schema.v2 import (
+    OVERLOADED,
     QUOTA_EXCEEDED,
     AuthMethodAgent,
     AuthMethodTerminal,
@@ -48,6 +49,7 @@ from acptui.protocol.content import content_markdown
 from acptui.protocol.prompt import PromptOptions, build_prompt, shell_block
 from acptui.protocol.quota import quota_error_detail
 from acptui.protocol.state import (
+    OVERLOADED_TITLE,
     EntryAdded,
     EntryChanged,
     MessageEntry,
@@ -1061,6 +1063,8 @@ class SessionScreen(Screen[None]):
             if isinstance(exc, RequestError) and exc.code == QUOTA_EXCEEDED:
                 detail = quota_error_detail(str(exc), exc.data, connection.quota)
                 changes += state.add_notice("error", "Quota exceeded", detail)
+            elif isinstance(exc, RequestError) and exc.code == OVERLOADED:
+                changes += state.add_notice("warning", OVERLOADED_TITLE, str(exc))
             elif not (isinstance(exc, RequestError) and exc.code == REQUEST_CANCELLED):
                 changes += state.add_notice("error", "The agent rejected the prompt", str(exc))
             self._push(state, changes)

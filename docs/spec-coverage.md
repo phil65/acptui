@@ -24,6 +24,7 @@ Abbreviations: `conn` = `protocol/connection.py` (`AgentConnection`), `state` =
 | `$/cancel_request` (incoming): close the dialog of a withdrawn request | `session._ask` | AS `test_agent_cancelling_a_permission_request_closes_the_dialog` |
 | Errors (`-32000` auth required, other request errors) | `session._session_error`, notices, `spawn` | SC `test_authentication`; AS `test_auth_required_then_login` |
 | `-32003` Quota exceeded (unstable): `session/prompt` error or idle `state_update` error | "Quota exceeded" notice naming the pool and meter (labels from the snapshot) and the reset time (`quota.quota_error_detail`) | `test_quota.py`; SC `test_quota_status_updates_and_quota_exceeded`; AS `test_quota_indicator_view_and_quota_exceeded` |
+| `-32004` Overloaded (unstable): `session/prompt` error or idle `state_update` error | "The agent is overloaded: try again later" warning notice with the agent's message (`state.OVERLOADED_TITLE`) | `test_quota.py` `test_a_turn_failing_as_overloaded_says_to_retry`; AS `test_a_prompt_refused_as_overloaded_says_to_retry` |
 
 ## Client capabilities acptui advertises
 

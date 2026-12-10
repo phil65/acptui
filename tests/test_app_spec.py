@@ -321,6 +321,27 @@ async def test_quota_indicator_view_and_quota_exceeded(demo_spec: AgentSpec, wor
         assert "5-hour limit reached" in notices()[-1]
 
 
+async def test_a_prompt_refused_as_overloaded_says_to_retry(
+    demo_spec: AgentSpec, workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aclientp.exceptions import RequestError
+    from aclientp.schema.v2 import OVERLOADED
+
+    app = AcpTui(Settings(), workdir, demo_spec)
+    async with app.run_test(size=SIZE) as pilot:
+        screen = await connected(pilot, app)
+        assert screen.connection is not None
+
+        async def overloaded(*args: object, **kwargs: object) -> None:
+            raise RequestError(OVERLOADED, "Overloaded")
+
+        monkeypatch.setattr(screen.connection, "prompt", overloaded)
+        await send(pilot, "hello")
+        await until(pilot, lambda: any(screen.query(NoticeView)))
+        notice = str(screen.query(NoticeView).last().render())
+        assert "The agent is overloaded: try again later" in notice
+
+
 async def test_session_setup_from_settings(demo_spec: AgentSpec, workdir: Path) -> None:
     from acptui.config import McpServerConfig
     from acptui.setup import build_setup
