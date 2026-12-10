@@ -78,6 +78,7 @@ dev = [
   # Only add below (Copier)
   "pytest-textual-snapshot>=1.0.0",
   "pytest-timeout>=2.4.0",
+  "pytest-xdist",  # CI runs the tests in parallel (-n auto)
 ]
 benchmark = ["pyinstrument"]
 docs = [
