@@ -106,8 +106,9 @@ uv run acptui run demo        # try it
   chunks: rendering lags behind the state.
 - Background tabs: a dialog of a tab that is not shown waits for it (`_until_shown`);
   code that pushes screens for a session must go through `_ask`.
-- Commit hooks run the whole suite (about 4 minutes): commit in the background and do not
-  edit the tree meanwhile (the hook stashes unstaged changes).
+- Commit hooks run ruff and ty (they stash unstaged changes: don't edit the tree while
+  one runs); the test suite runs in the pre-push hook (`prek install` sets up both).
+  `uv run pytest -n auto` runs it in parallel (under a minute, as CI does).
 - UI tests use `App.run_test()` with the real demo agent; wait with the `until`
   helper in `tests/test_app.py`, never fixed sleeps alone.
 
@@ -115,9 +116,9 @@ uv run acptui run demo        # try it
 
 | Spec | URL | Targets | Code | Update check |
 |---|---|---|---|---|
-| Agent Client Protocol v2 (draft) | https://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v2.0.0-beta.4 | via `aclientp>=0.14.0`, which pins `schema-v2.0.0-beta.4` (aclientp `schema/v2/VERSION`); `InitializeRequest(protocol_version=2)` | `src/acptui/protocol/` | `python -m aclientp.schema_reference --protocol 2 latest` (in aclientp), aclientp releases |
-| ACP prompt delivery: steer and queue (RFD, unstable) | https://github.com/agentclientprotocol/agent-client-protocol/pull/1261 (`docs/rfds/v2/prompt-delivery.mdx`) | revision 2026-10-24, via `aclientp>=0.14.0` (`PromptRequest.delivery`, `PromptCapabilities.delivery`) | `protocol/connection.py` `deliveries` / `prompt`, `protocol/state.py` `pending`, `ui/screens/session.py`, `demo.py` | the PR's RFD file |
-| ACP quota status (RFD "Quotas and Limits", unstable) | https://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v2.0.0-beta.6 | schema `v2.0.0-beta.6`, via `aclientp>=0.15.0` (`QuotaPool`, `quota_status`, `QUOTA_EXCEEDED`) | `protocol/quota.py`, `protocol/connection.py` `quota` / `refresh_quota`, `ui/screens/quota.py`, `ui/widgets/status.py`, `demo.py` `DemoQuota` | the RFD in the ACP repo (`docs/rfds/`), aclientp releases |
+| Agent Client Protocol v2 (draft) | https://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v2.0.0-beta.6 | via `aclientp>=0.15.0`, which pins `schema-v2.0.0-beta.6` (aclientp `schema/v2/VERSION`); `InitializeRequest(protocol_version=2)` | `src/acptui/protocol/` | `python -m aclientp.schema_reference --protocol 2 latest` (in aclientp), aclientp releases |
+| ACP prompt delivery: steer and queue (RFD, unstable) | https://github.com/agentclientprotocol/agent-client-protocol/pull/1261 (`docs/rfds/v2/prompt-delivery.mdx`) | revision 2026-10-24, via `aclientp>=0.15.0` (`PromptRequest.delivery`, `PromptCapabilities.delivery`) | `protocol/connection.py` `deliveries` / `prompt`, `protocol/state.py` `pending`, `ui/screens/session.py`, `demo.py` | the PR's RFD file |
+| ACP quota status (RFD "Quotas and Limits", unstable) | https://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v2.0.0-beta.6 | schema `v2.0.0-beta.6`, via `aclientp>=0.15.0` (`QuotaPool`, `quota_status`, `QUOTA_EXCEEDED`, `OVERLOADED`) | `protocol/quota.py`, `protocol/connection.py` `quota` / `refresh_quota`, `ui/screens/quota.py`, `ui/widgets/status.py`, `demo.py` `DemoQuota` | the RFD in the ACP repo (`docs/rfds/`), aclientp releases |
 | ACP Streamable HTTP & WebSocket transport (RFD, experimental) | https://agentclientprotocol.com/rfds/streamable-http-websocket-transport | via aclientp (`aclientp.ws_transport`) | `src/acptui/protocol/connection.py`, `src/acptui/serve.py` | same URL |
 | Terminal desktop notifications (OSC 777 / OSC 9 / OSC 99) | https://sw.kovidgoyal.net/kitty/desktop-notifications/ | unpinned (OSC 99 per kitty; OSC 9 / 777 are de-facto conventions without a spec) | `src/acptui/notify.py` | n/a |
 
