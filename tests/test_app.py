@@ -1,10 +1,11 @@
 """UI tests with Textual's pilot, against the demo agent (a real subprocess)."""
 
+import sys
 from typing import TYPE_CHECKING
 
 from textual.widgets import OptionList
 
-from acptui.config import Settings
+from acptui.config import AgentSpec, Settings
 from acptui.ui.app import AcpTui
 from acptui.ui.screens.dialogs import ConfigScreen, HelpScreen, SessionListScreen
 from acptui.ui.screens.log import LogScreen
@@ -29,8 +30,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from textual.pilot import Pilot
-
-    from acptui.config import AgentSpec
 
 
 SIZE = (100, 40)
@@ -204,6 +203,32 @@ async def test_crash_shows_exit_code_and_stderr(demo_spec: AgentSpec, workdir: P
 
         await pilot.press("f5")  # restart
         await until(pilot, lambda: screen.connected and screen.state is not None)
+        assert not screen.query(ErrorPanel)
+
+
+LINGERING_AGENT = "from acptui import demo\ndemo.main()\nimport time\ntime.sleep(60)\n"
+"""The demo agent, but its process outlives stdin (it is stopped with SIGTERM)."""
+
+
+async def test_restart_while_the_old_agent_still_exits(workdir: Path) -> None:
+    """The old agent's end must not mark the new connection disconnected."""
+    spec = AgentSpec(
+        id="lingering", name="Lingering", command=(sys.executable, "-c", LINGERING_AGENT)
+    )
+    app = AcpTui(Settings(), workdir, spec)
+    async with app.run_test(size=SIZE) as pilot:
+        screen = await connected(pilot, app)
+        old = screen.connection
+        assert old is not None
+        await pilot.press("f5")
+        await until(
+            pilot,
+            lambda: screen.connection is not old and screen.connected and screen.state is not None,
+        )
+        await until(pilot, lambda: old.exit_code is not None)
+        await pilot.pause(0.2)
+        assert screen.connection_state == "connected"
+        assert not screen.prompt.has_class("-disabled")
         assert not screen.query(ErrorPanel)
 
 

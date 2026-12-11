@@ -570,9 +570,12 @@ class SessionScreen(Screen[None]):
             if not self.closing:
                 self._fatal(f"Connection to the agent failed: {exc}", title="Agent error")
         finally:
-            self._close_dialogs()
-            if not self.closing:
-                self._set_connection_state("disconnected")
+            # After a restart (f5) the old agent may take longer to exit than the new one
+            # to start: its end then concerns neither the dialogs nor the state shown.
+            if self.connection is connection:
+                self._close_dialogs()
+                if not self.closing:
+                    self._set_connection_state("disconnected")
 
     async def _start_session(self, resume_id: str | None) -> None:
         connection = self._connection()
@@ -1426,6 +1429,7 @@ class SessionScreen(Screen[None]):
     async def _restart(self) -> None:
         self.closing = True
         self.workers.cancel_group(self, "agent")
+        self._close_dialogs()  # the old agent's requests
         await asyncio.sleep(0)
         self.closing = False
         self.sessions.clear()
