@@ -151,7 +151,8 @@ async def test_links_other_than_web_links_need_a_confirmation(
     async with app.run_test(size=SIZE) as pilot:
         screen = await connected(pilot, app)
         markdown = AgentMarkdown("[web](https://example.com) [local](vscode://file/x)")
-        await screen.conversation.mount(markdown)
+        # Not into the conversation: its render loop may still clear it (session shown)
+        await screen.mount(markdown)
         markdown.post_message(AgentMarkdown.LinkClicked(markdown, "https://example.com"))
         await until(pilot, lambda: opened == ["https://example.com"])
         markdown.post_message(AgentMarkdown.LinkClicked(markdown, "vscode://file/x"))
