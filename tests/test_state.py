@@ -5,6 +5,7 @@ from aclientp.schema.v2 import (
     AgentMessageChunk,
     AgentMessageCursorAnchor,
     AgentThoughtChunk,
+    Annotations,
     AvailableCommandsUpdate,
     Command,
     CompactionSummaryChunk,
@@ -70,6 +71,35 @@ def test_agent_chunks_stream_into_one_message() -> None:
     assert isinstance(entry, MessageEntry)
     assert entry.role == "agent"
     assert entry.text == "Hello world"
+
+
+def test_streamed_text_chunks_join_into_one_block() -> None:
+    """A block per token made every redraw walk all of them: quadratic in the length."""
+    state = _state()
+    for index in range(1000):
+        state.apply(AgentMessageChunk(message_id="m", content=TextContent(text=f"{index} ")))
+        state.apply(AgentThoughtChunk(message_id="t", content=TextContent(text="hm ")))
+    message, thought = state.entries
+    assert isinstance(message, MessageEntry)
+    assert isinstance(thought, MessageEntry)
+    assert len(message.blocks) == 1
+    assert message.text == "".join(f"{index} " for index in range(1000))
+    assert len(thought.blocks) == 1
+
+
+def test_annotated_chunks_stay_separate_blocks() -> None:
+    state = _state()
+    hidden = TextContent(text="for the model", annotations=Annotations(audience=["assistant"]))
+    for content in (TextContent(text="a"), hidden, TextContent(text="b"), TextContent(text="c")):
+        state.apply(AgentMessageChunk(message_id="m", content=content))
+    entry = state.entries[0]
+    assert isinstance(entry, MessageEntry)
+    assert [block.text for block in entry.blocks if isinstance(block, TextContent)] == [
+        "a",
+        "for the model",
+        "bc",
+    ]
+    assert entry.blocks[1] is hidden
 
 
 def test_thoughts_and_messages_with_the_same_id_are_separate() -> None:

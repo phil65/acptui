@@ -10,7 +10,7 @@ import base64
 import binascii
 import copy
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, TypeIs
 
 from aclientp.schema.v2 import (
     OVERLOADED,
@@ -106,6 +106,24 @@ MAX_TERMINAL_BYTES = 512 * 1024
 def blocks_text(blocks: Sequence[ContentBlock]) -> str:
     """The text of content blocks; non-text blocks are left out."""
     return "".join(block.text for block in blocks if isinstance(block, TextContent))
+
+
+def append_chunk(blocks: list[ContentBlock], block: ContentBlock) -> None:
+    """Append a streamed chunk: plain text continues a plain text block before it.
+
+    Agents stream a chunk per token or so; kept as blocks of their own, every redraw of
+    a message walks all of them (quadratic in its length). Blocks with annotations or
+    ``_meta`` stay separate (the audience decides what is shown).
+    """
+    last = blocks[-1] if blocks else None
+    if _plain_text(block) and _plain_text(last):
+        blocks[-1] = TextContent(text=last.text + block.text)
+    else:
+        blocks.append(block)
+
+
+def _plain_text(block: ContentBlock | None) -> TypeIs[TextContent]:
+    return isinstance(block, TextContent) and block.model_fields_set <= {"type", "text"}
 
 
 # --- Timeline entries ---------------------------------------------------------------
@@ -573,7 +591,7 @@ class SessionState:
                 return self._compaction_update(update)
             case CompactionSummaryChunk():
                 compaction, changes = self._compaction(update.compaction_id)
-                compaction.summary.append(update.content)
+                append_chunk(compaction.summary, update.content)
                 return [*changes, EntryChanged(compaction)]
             case ReplayComplete():
                 self.replaying = False
@@ -589,7 +607,7 @@ class SessionState:
                 return self._session_message(update)
             case SessionMessageChunk():
                 entry, created = self._message_entry("session", update.message_id)
-                entry.blocks.append(update.content)
+                append_chunk(entry.blocks, update.content)
                 text = update.content.text if isinstance(update.content, TextContent) else None
                 return [EntryAdded(entry) if created else EntryChanged(entry, appended=text)]
             case _:
@@ -698,7 +716,7 @@ class SessionState:
         text = update.content.text if isinstance(update.content, TextContent) else ""
         entry, created = self._message_entry(role, update.message_id, text)
         replaced = not created and role == "user" and not entry.blocks
-        entry.blocks.append(update.content)
+        append_chunk(entry.blocks, update.content)
         if created:
             return [EntryAdded(entry)]
         if replaced or not isinstance(update.content, TextContent):
