@@ -617,9 +617,17 @@ class SessionScreen(Screen[None]):
         replaying: bool = False,
         state: SessionState | None = None,
     ) -> SessionState:
-        """Make ``session_id`` the shown session (a new state, or ``state``)."""
+        """Make ``session_id`` the shown session (a new state, or ``state``).
+
+        A new session keeps what the agent sent about it before its ``session/new``
+        response (a notice, a title): those updates arrive first.
+        """
         if state is None:
-            state = SessionState(session_id, str(self.cwd), replaying=replaying)
+            early = self.sessions.get(session_id)
+            if early is not None and early.parent_id is None and not replaying:
+                state = early
+            else:
+                state = SessionState(session_id, str(self.cwd), replaying=replaying)
         state.quota = self._quota()
         self.sessions[session_id] = state
         self.state = state

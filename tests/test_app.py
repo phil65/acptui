@@ -232,6 +232,38 @@ async def test_restart_while_the_old_agent_still_exits(workdir: Path) -> None:
         assert not screen.query(ErrorPanel)
 
 
+EARLY_UPDATES_AGENT = """
+from aclientp.schema.v2 import Notice, SessionInfoUpdate, UpdateSessionNotification
+from acptui import demo
+
+
+class EarlyAgent(demo.DemoAgent):
+    async def new_session(self, params):
+        response = await super().new_session(params)
+        notice = Notice(severity="warning", title="Early notice")
+        for update in (notice, SessionInfoUpdate(title="Early")):
+            sid = response.session_id
+            await self.conn.session_update(UpdateSessionNotification(session_id=sid, update=update))
+        return response
+
+
+demo.DemoAgent = EarlyAgent
+demo.main()
+"""
+"""The demo agent, sending updates of a new session before the ``session/new`` response."""
+
+
+async def test_updates_sent_before_the_new_session_response_are_kept(workdir: Path) -> None:
+    spec = AgentSpec(id="early", name="Early", command=(sys.executable, "-c", EARLY_UPDATES_AGENT))
+    app = AcpTui(Settings(), workdir, spec)
+    async with app.run_test(size=SIZE) as pilot:
+        screen = await connected(pilot, app)
+        await until(pilot, lambda: bool(screen.query(NoticeView)))
+        assert screen.query_one(NoticeView).entry.title == "Early notice"
+        assert screen.state is not None
+        assert screen.state.title == "Early"
+
+
 async def test_v1_agent_gets_a_clear_message(v1_spec: AgentSpec, workdir: Path) -> None:
     app = AcpTui(Settings(), workdir, v1_spec)
     async with app.run_test(size=SIZE) as pilot:
