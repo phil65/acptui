@@ -22,6 +22,16 @@ STYLES = {
     "error": "bold red",
 }
 PREFIX = {"stderr": "err", "incoming": "<--", "outgoing": "-->", "info": "   ", "error": "!!!"}
+MAX_SHOWN = 5000
+"""Lines the log view keeps."""
+
+
+def _line_text(line: LogLine) -> Text:
+    return Text.assemble(
+        (line.time.strftime("%H:%M:%S "), "dim"),
+        (PREFIX[line.kind] + " ", STYLES[line.kind]),
+        (line.text, STYLES[line.kind] if line.kind != "stderr" else ""),
+    )
 
 
 class LogScreen(Screen[None]):
@@ -43,10 +53,12 @@ class LogScreen(Screen[None]):
         super().__init__()
         self.agent_log = log
         self.show_traffic = False
+        self._unwritten: list[LogLine] = []
+        """Lines not shown yet: written together (one write per line froze a busy agent's log)."""
 
     def compose(self) -> ComposeResult:
         yield Static("", id="log-title")
-        yield RichLog(wrap=True, highlight=False, markup=False, max_lines=5000)
+        yield RichLog(wrap=True, highlight=False, markup=False, max_lines=MAX_SHOWN)
         yield Footer()
 
     def on_mount(self) -> None:
@@ -61,20 +73,25 @@ class LogScreen(Screen[None]):
         self.query_one("#log-title", Static).update(
             f"Agent log · stderr · protocol traffic {traffic}"
         )
-        view = self.query_one(RichLog)
-        view.clear()
-        for line in self.agent_log.lines:
-            self._append(line)
+        self.query_one(RichLog).clear()
+        self._unwritten = [line for line in self.agent_log.lines if self._shows(line)]
+        self._write()
+
+    def _shows(self, line: LogLine) -> bool:
+        return self.show_traffic or line.kind not in {"incoming", "outgoing"}
 
     def _append(self, line: LogLine) -> None:
-        if line.kind in {"incoming", "outgoing"} and not self.show_traffic:
+        if not self._shows(line):
             return
-        text = Text.assemble(
-            (line.time.strftime("%H:%M:%S "), "dim"),
-            (PREFIX[line.kind] + " ", STYLES[line.kind]),
-            (line.text, STYLES[line.kind] if line.kind != "stderr" else ""),
-        )
-        self.query_one(RichLog).write(text)
+        self._unwritten.append(line)
+        if len(self._unwritten) == 1:  # lines that come in meanwhile join this write
+            self.call_later(self._write)
+
+    def _write(self) -> None:
+        """Write the lines that came in since the last write (the newest ones only)."""
+        lines, self._unwritten = self._unwritten[-MAX_SHOWN:], []
+        if lines:
+            self.query_one(RichLog).write(Text("\n").join(_line_text(line) for line in lines))
 
     def action_toggle_traffic(self) -> None:
         """Show or hide the JSON-RPC messages."""
