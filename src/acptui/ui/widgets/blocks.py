@@ -430,6 +430,10 @@ class ToolCallView(Vertical):
         return has_rich or self.entry.kind not in COLLAPSED_KINDS
 
     def compose(self) -> ComposeResult:
+        # Composed from the entry as it is now (it may have changed since __init__)
+        self._content_key = self._key()
+        if not self._user_toggled:
+            self.set_reactive(ToolCallView.expanded, self._should_expand())
         yield ToolCallHeader(self._header())
         with Vertical(id="tool-body"):
             yield from self._body()
@@ -522,18 +526,22 @@ class ToolCallView(Vertical):
     async def refresh_entry(self) -> None:
         """Update after the tool call changed (re-renders content only if it changed)."""
         self.query_one(ToolCallHeader).update(self._header())
-        entry = self.entry
-        key = (
-            *(id(item) for item in entry.content),
-            -1,  # separates the parts of the key
-            *(id(location) for location in entry.locations),
-            *((id(entry.raw_input), id(entry.raw_output)) if self.show_raw else ()),
-        )
+        key = self._key()
         if key != self._content_key:
             self._content_key = key
             await self.rebuild()
             if not self._user_toggled:
                 self.expanded = self._should_expand()
+
+    def _key(self) -> tuple[int, ...]:
+        """What the content widgets show (by identity)."""
+        entry = self.entry
+        return (
+            *(id(item) for item in entry.content),
+            -1,  # separates the parts of the key
+            *(id(location) for location in entry.locations),
+            *((id(entry.raw_input), id(entry.raw_output)) if self.show_raw else ()),
+        )
 
     async def rebuild(self) -> None:
         """Re-create the content widgets."""

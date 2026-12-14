@@ -22,6 +22,8 @@ from acptui.ui.widgets.terminal import TerminalView
 
 
 if TYPE_CHECKING:
+    from collections.abc import Coroutine
+
     from textual.widget import Widget
 
     from acptui.config import DiffViewMode, ToolExpand
@@ -30,7 +32,11 @@ if TYPE_CHECKING:
 
 
 class ConversationView(VerticalScroll):
-    """Shows a session's timeline and applies changes in order, one at a time."""
+    """Shows a session's timeline and applies changes in order.
+
+    Changes that arrived while the last ones were rendered are taken together: their
+    new blocks are mounted at once (one layout instead of one per block).
+    """
 
     DEFAULT_CSS = """
     ConversationView {
@@ -96,6 +102,8 @@ class ConversationView(VerticalScroll):
         """Blocks kept on screen (0: all); older ones are removed (after toad's pruning)."""
         self.state: SessionState | None = None
         self._views: dict[Entry, Widget] = {}
+        self._unmounted: dict[Widget, bool] = {}
+        """Views created but not mounted yet; ``True``: their entry changed since."""
         self.block_cursor: Widget | None = None
         """The block the block cursor is on."""
         # ``None`` clears the view.
@@ -138,18 +146,35 @@ class ConversationView(VerticalScroll):
 
     async def _render_loop(self) -> None:
         while True:
-            changes = await self._queue.get()
-            if changes is None:
-                self._views.clear()
-                await self.remove_children()
-                continue
-            for change in changes:
-                try:
-                    await self._render_change(change)
-                except Exception as exc:  # noqa: BLE001 - one bad update must not kill the view
-                    self.agent_log.add(
-                        "error", f"render failed for {type(change).__name__}: {exc!r}"
-                    )
+            batch = [await self._queue.get()]
+            while not self._queue.empty():  # what arrived meanwhile: mounted together
+                batch.append(self._queue.get_nowait())
+            for changes in batch:
+                if changes is None:
+                    self._unmounted.clear()
+                    self._views.clear()
+                    await self.remove_children()
+                    continue
+                for change in changes:
+                    await self._guarded(self._render_change(change), type(change).__name__)
+            await self._guarded(self._mount_new(), "new blocks")
+
+    async def _guarded(self, render: Coroutine[None, None, None], what: str) -> None:
+        try:
+            await render
+        except Exception as exc:  # noqa: BLE001 - one bad update must not kill the view
+            self.agent_log.add("error", f"render failed for {what}: {exc!r}")
+
+    async def _mount_new(self) -> None:
+        """Mount the views created since the last call, in one go (one layout)."""
+        if not self._unmounted:
+            return
+        views, self._unmounted = self._unmounted, {}
+        await self.mount_all(views)
+        await self._prune()
+        for view, changed in views.items():
+            if changed and view.is_attached:  # composed from an older state of its entry
+                await self._refresh_view(view)
 
     async def _render_change(self, change: Change) -> None:
         state = self.state
@@ -167,27 +192,37 @@ class ConversationView(VerticalScroll):
                     tool_expand=self.tool_expand,
                 )
                 self._views[entry] = view
-                await self.mount(view)
-                await self._prune()
+                self._unmounted[view] = False
             case EntryChanged(entry=entry):
                 view = self._views.get(entry)
-                if isinstance(view, AgentMessageView | ThoughtView | ToolCallView):
-                    await view.refresh_entry()
-                elif view is not None:
-                    refresh = getattr(view, "refresh_entry", None)
-                    if callable(refresh):
-                        refresh()
+                if view is None:
+                    return
+                if view in self._unmounted:
+                    self._unmounted[view] = True  # refreshed once it is mounted
+                    return
+                await self._refresh_view(view)
             case TerminalChanged(terminal=terminal):
+                await self._mount_new()
                 for terminal_view in self.query(TerminalView):
                     if terminal_view.terminal is terminal:
                         terminal_view.refresh_terminal()
             case SessionChanged(field=field):
+                await self._mount_new()
                 if field == "activity" and not state.running:
                     for message in self.query(AgentMessageView):
                         await message.finish()
                     for thought in self.query(ThoughtView):
                         await thought.finish()
                 self.post_message(self.SessionFieldChanged(field))
+
+    @staticmethod
+    async def _refresh_view(view: Widget) -> None:
+        if isinstance(view, AgentMessageView | ThoughtView | ToolCallView):
+            await view.refresh_entry()
+        else:
+            refresh = getattr(view, "refresh_entry", None)
+            if callable(refresh):
+                refresh()
 
     # --- Block cursor (after toad's): select a block, copy it, save it, maximize it --
 
