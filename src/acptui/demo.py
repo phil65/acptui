@@ -48,8 +48,10 @@ from aclientp.schema.v2 import (
     ConfigOptionUpdate,
     Content,
     Cost,
+    CumulativeUsage,
     CursorCapabilities,
     CursorForkCapabilities,
+    CursorRewindCapabilities,
     CursorUpdate,
     DeleteSessionRequest,
     DeleteSessionResponse,
@@ -110,6 +112,8 @@ from aclientp.schema.v2 import (
     RequestPermissionRequest,
     ResumeSessionRequest,
     ResumeSessionResponse,
+    RewindSessionRequest,
+    RewindSessionResponse,
     RunningStateSessionUpdate,
     RunningStateUpdate,
     SelectedPermissionOutcome,
@@ -126,6 +130,7 @@ from aclientp.schema.v2 import (
     SessionOptionsCapabilities,
     SessionOptionsRequest,
     SessionOptionsResponse,
+    SessionRewound,
     SessionStatusCapabilities,
     SessionStatusRequest,
     SessionStatusResponse,
@@ -150,6 +155,7 @@ from aclientp.schema.v2 import (
     TerminalUpdate,
     TextCommandInput,
     TextContent,
+    TokenUsage,
     ToolCallLocation,
     ToolCallPermissionSubject,
     ToolCallSessionUpdate,
@@ -160,6 +166,7 @@ from aclientp.schema.v2 import (
     Usage,
     UsageUpdate,
     UserMessage,
+    UserMessageCursorAnchor,
 )
 from aclientp.schema.v2.base import is_set
 from aclientp.v2.agent import Agent, AgentSideConnection
@@ -283,6 +290,8 @@ class DemoSession:
     """Prompts sent with ``delivery: steer``, waiting for a safe point."""
     queued: list[PendingPrompt] = field(default_factory=list)
     """Prompts sent with ``delivery: queue``, waiting for the turn to end."""
+    tokens_used: int = 0
+    """All tokens of the session so far (``cumulativeUsage``)."""
 
     @property
     def busy(self) -> bool:
@@ -415,6 +424,7 @@ class DemoQuota:
             QuotaPool(
                 pool_id="plan",
                 label="Plan usage",
+                url="https://example.com/settings/usage",
                 state="exhausted" if self.exhausted else "available",
                 meters=[
                     QuotaMeter(
@@ -475,6 +485,7 @@ class DemoAgent(Agent):
         self.conn = conn
         self.sessions: dict[str, DemoSession] = {}
         self.client_skills = False
+        self.client_rewind = False
         self.logged_in = False
         self.providers: dict[str, ProviderInfo] = {
             "main": ProviderInfo(
@@ -501,6 +512,12 @@ class DemoAgent(Agent):
         )
         self.client_skills = (
             commands is not None and is_set(commands.skill) and commands.skill is not None
+        )
+        # Rewind points and `session_rewound` only go to a client that can apply them.
+        self.client_rewind = (
+            session_caps is not None
+            and is_set(session_caps.rewind)
+            and session_caps.rewind is not None
         )
         prompt = PromptCapabilities(
             image=PromptImageCapabilities(),
@@ -646,6 +663,22 @@ class DemoAgent(Agent):
             config_options=fork.config_options(),
             available_commands=self._commands(),
         )
+
+    async def rewind_session(self, params: RewindSessionRequest) -> RewindSessionResponse:
+        session = self._session(params.session_id)
+        if session.turn is not None and not session.turn.done():
+            # Foreground work is cancelled first, as by session/cancel: the client sees
+            # the turn end as cancelled before the rewind.
+            session.turn.cancel()
+            await asyncio.gather(session.turn, return_exceptions=True)
+        cut = session.cursors.get(params.cursor_id)
+        if cut is None or not self.client_rewind:
+            raise RequestError.invalid_params({"details": f"unknown cursor {params.cursor_id}"})
+        session.history = session.history[:cut]
+        # The cursor named and every cursor at or after its position are gone.
+        session.cursors = {k: v for k, v in session.cursors.items() if v < cut}
+        await self._send(session, SessionRewound(cursor_id=params.cursor_id), record=False)
+        return RewindSessionResponse()
 
     async def close_session(self, params: CloseSessionRequest) -> CloseSessionResponse:
         session = self.sessions.get(params.session_id)
@@ -807,7 +840,19 @@ class DemoAgent(Agent):
 
     async def _insert(self, session: DemoSession, prompt: Sequence[ContentBlock]) -> str:
         message_id = f"user-{uuid.uuid4()}"
+        before = len(session.history)
         await self._send(session, UserMessage(message_id=message_id, content=list(prompt)))
+        if self.client_rewind:  # "edit this prompt": a rewind point before it
+            cursor_id = f"cursor-{uuid.uuid4().hex[:8]}"
+            session.cursors[cursor_id] = before
+            await self._send(
+                session,
+                CursorUpdate(
+                    cursor_id=cursor_id,
+                    anchor=UserMessageCursorAnchor(message_id=message_id, position="before"),
+                    capabilities=CursorCapabilities(rewind=CursorRewindCapabilities()),
+                ),
+            )
         return message_id
 
     async def _insert_pending(self, session: DemoSession, waiting: list[PendingPrompt]) -> None:
@@ -899,14 +944,24 @@ class DemoAgent(Agent):
                     await scripts.cancellable_tool(self, session)
                 case _:
                     await self._tour(session, len(prompt) - 1)
+            usage = Usage(total_tokens=1500, input_tokens=1200, output_tokens=300)
+            session.tokens_used += usage.total_tokens
+            # Not recorded: token usage is never replayed (the total below is).
+            await self._send(session, TokenUsage(usage=usage, model=session.model), record=False)
             await self._send(
                 session,
-                UsageUpdate(used=12_345, size=200_000, cost=Cost(amount=0.01, currency="USD")),
+                UsageUpdate(
+                    used=12_345,
+                    size=200_000,
+                    cost=Cost(amount=0.01, currency="USD"),
+                    cumulative_usage=CumulativeUsage(total_tokens=session.tokens_used),
+                ),
             )
             await self._mark_cursor(session)
             self.quota.use()
             await self._quota_changed()
-            usage = Usage(total_tokens=1500, input_tokens=1200, output_tokens=300)
+            # `usage` on idle was removed from ACP; kept for clients that do not read
+            # `token_usage` yet (one that does must not count the turn twice).
             await self._send(
                 session,
                 IdleStateSessionUpdate(stop_reason="end_turn", usage=usage, background=background),
@@ -944,7 +999,7 @@ class DemoAgent(Agent):
         )
         if last is None:
             return
-        cursor_id = f"cursor-{len(session.cursors) + 1}"
+        cursor_id = f"cursor-{uuid.uuid4().hex[:8]}"
         session.cursors[cursor_id] = len(session.history)
         await self._send(
             session,

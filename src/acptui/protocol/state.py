@@ -43,14 +43,18 @@ from aclientp.schema.v2 import (
     SessionMessage,
     SessionMessageChunk,
     SessionMessageCursorAnchor,
+    SessionRewound,
     SubagentUpdate,
+    Terminal,
     TerminalOutputChunk,
     TerminalUpdate,
     TextContent,
+    TokenUsage,
     ToolCallContentChunk,
     ToolCallSessionUpdate,
     ToolCallUpdate,
     UnknownStateSessionUpdate,
+    Usage as TurnUsage,
     UsageUpdate,
     UserMessage,
     UserMessageChunk,
@@ -69,6 +73,7 @@ if TYPE_CHECKING:
         BackgroundWork,
         ContentBlock,
         Cost,
+        CumulativeUsage,
         CursorAnchor,
         Error,
         PromptDelivery,
@@ -79,7 +84,6 @@ if TYPE_CHECKING:
         TerminalSize,
         ToolCallContent,
         ToolCallLocation,
-        Usage as TurnUsage,
     )
 
     from acptui.protocol.quota import QuotaState
@@ -295,6 +299,8 @@ class CursorState:
     cursor_id: str
     anchor: CursorAnchor | None = None
     can_fork: bool = False
+    can_rewind: bool = False
+    """Whether ``session/rewind`` takes this cursor now (the agent says so per cursor)."""
 
 
 @dataclass(frozen=True)
@@ -304,11 +310,46 @@ class Usage:
     used: int | None = None
     size: int | None = None
     cost: Cost | None = None
+    total: CumulativeUsage | None = None
+    """The tokens the session used so far (``cumulativeUsage``): the agent's own total,
+    which each report replaces. Not the sum of the turns seen here."""
 
     @property
     def fraction(self) -> float:
         """Used part of the context window (0..1)."""
         return self.used / self.size if self.used is not None and self.size else 0.0
+
+
+_PART_COUNTS = (
+    "input_tokens",
+    "output_tokens",
+    "thought_tokens",
+    "cached_read_tokens",
+    "cached_write_tokens",
+)
+
+
+def _terminal_blocks(entry: Entry) -> list[Terminal]:
+    """The terminals a tool call shows (none for other entries)."""
+    if not isinstance(entry, ToolCallEntry):
+        return []
+    return [block for block in entry.content if isinstance(block, Terminal)]
+
+
+def add_usage(total: TurnUsage | None, usage: TurnUsage) -> TurnUsage:
+    """Token counts added up (the model calls of a turn).
+
+    Only ``total_tokens`` is always there: another count is in the sum when at least one
+    side reports it, so it can be less than the truth when only some calls report it.
+    """
+    if total is None:
+        return usage
+    counts: dict[str, int] = {}
+    for name in _PART_COUNTS:
+        values = [v for v in (getattr(total, name), getattr(usage, name)) if isinstance(v, int)]
+        if values:
+            counts[name] = sum(values)
+    return TurnUsage(total_tokens=total.total_tokens + usage.total_tokens, **counts)
 
 
 # --- Changes ------------------------------------------------------------------------
@@ -331,6 +372,13 @@ class EntryChanged:
 
     entry: Entry
     appended: str | None = None
+
+
+@dataclass(frozen=True)
+class EntriesRemoved:
+    """Timeline entries are gone: the agent rewound the session."""
+
+    entries: list[Entry]
 
 
 @dataclass(frozen=True)
@@ -361,7 +409,7 @@ class SessionChanged:
     field: SessionField
 
 
-Change = EntryAdded | EntryChanged | TerminalChanged | SessionChanged
+Change = EntryAdded | EntryChanged | EntriesRemoved | TerminalChanged | SessionChanged
 """What an update changed."""
 
 
@@ -393,6 +441,8 @@ class SessionState:
     stop_reason: str | None = None
     last_error: Error | None = None
     last_turn_usage: TurnUsage | None = None
+    """What the last completed turn used: its ``token_usage`` updates added up, or the
+    idle state's ``usage`` from an agent that does not send those."""
     background: list[BackgroundWork] = field(default_factory=list)
     suggestions: list[PromptSuggestion] = field(default_factory=list)
     cursors: dict[str, CursorState] = field(default_factory=dict)
@@ -410,6 +460,8 @@ class SessionState:
     """The connection's quota snapshot: names the limit of a ``-32003`` turn error."""
     _messages: dict[tuple[MessageRole, str], MessageEntry] = field(default_factory=dict)
     _compactions: dict[str, CompactionEntry] = field(default_factory=dict)
+    _turn_usage: TurnUsage | None = None
+    """The running turn's ``token_usage`` updates added up (``None``: none so far)."""
 
     @property
     def running(self) -> bool:
@@ -418,30 +470,34 @@ class SessionState:
 
     # --- Forks --------------------------------------------------------------------
 
-    def anchor_index(self, cursor: CursorState) -> int | None:
-        """How many timeline entries come before ``cursor`` (None: it cannot be placed)."""
+    def anchor_entry(self, cursor: CursorState) -> Entry | None:
+        """The timeline entry ``cursor`` is anchored to (None: not one shown here)."""
         anchor = cursor.anchor
         match anchor:
             case CursorToolCallAnchor(tool_call_id=tool_call_id):
-                entry: Entry | None = self.tool_calls.get(tool_call_id)
+                return self.tool_calls.get(tool_call_id)
             case CursorCompactionAnchor(compaction_id=compaction_id):
-                entry = self._compactions.get(compaction_id)
+                return self._compactions.get(compaction_id)
             case (
                 UserMessageCursorAnchor()
                 | AgentMessageCursorAnchor()
                 | AgentThoughtCursorAnchor()
                 | SessionMessageCursorAnchor()
             ):
-                role = ANCHOR_ROLES[anchor.type]
-                entry = self._messages.get((role, anchor.message_id))
+                return self._messages.get((ANCHOR_ROLES[anchor.type], anchor.message_id))
             case _:
                 return None
-        if entry is None or anchor is None or anchor.position not in {"before", "after"}:
+
+    def anchor_index(self, cursor: CursorState) -> int | None:
+        """How many timeline entries come before ``cursor`` (None: it cannot be placed)."""
+        entry = self.anchor_entry(cursor)
+        position = getattr(cursor.anchor, "position", None)
+        if entry is None or position not in {"before", "after"}:
             return None
         index = next((i for i, e in enumerate(self.entries) if e is entry), None)
         if index is None:
             return None
-        return index if anchor.position == "before" else index + 1
+        return index if position == "before" else index + 1
 
     def forked(self, session_id: str, cursor: CursorState | None = None) -> SessionState:
         """A fork of this session: its timeline (up to ``cursor``), under ``session_id``.
@@ -582,8 +638,17 @@ class SessionState:
                     update.used if is_set(update.used) else last.used,
                     update.size if is_set(update.size) else last.size,
                     update.cost if is_set(update.cost) else last.cost,
+                    update.cumulative_usage if is_set(update.cumulative_usage) else last.total,
                 )
                 return [SessionChanged("usage")]
+            case SessionRewound():
+                return self._rewound(update)
+            case TokenUsage():
+                # One model call (or run) of the turn. Only while the agent works: these
+                # are never replayed, and one sent between turns belongs to no turn.
+                if self.activity != "idle":
+                    self._turn_usage = add_usage(self._turn_usage, update.usage)
+                return []
             case Notice():
                 description = update.description if is_set(update.description) else None
                 return self.add_notice(update.severity, update.title, description)
@@ -623,7 +688,43 @@ class SessionState:
         if is_set(update.capabilities):
             caps = update.capabilities
             cursor.can_fork = caps is not None and is_set(caps.fork) and caps.fork is not None
+            cursor.can_rewind = caps is not None and is_set(caps.rewind) and caps.rewind is not None
         return [SessionChanged("cursors")]
+
+    def _rewound(self, update: SessionRewound) -> list[Change]:
+        """The agent rewound the session: what came after the cursor is not part of it.
+
+        Removed are the messages, thoughts, tool calls, compactions, notices and shell
+        commands after the cursor's position, the terminals shown only through a removed
+        tool call, and the cursors that pointed there (with the one named). Plans and
+        subagents are not history: they stay, as do the title, the options and usage.
+        """
+        cursor = self.cursors.pop(update.cursor_id, None)
+        cut = self.anchor_index(cursor) if cursor is not None else None
+        if cut is None:
+            detail = "It is not known where to: what is shown may contain removed history."
+            return [
+                *self.add_notice("warning", "The agent rewound the session", detail),
+                SessionChanged("cursors"),
+            ]
+        kept = PlanEntry | SubagentEntry
+        removed: list[Entry] = [e for e in self.entries[cut:] if not isinstance(e, kept)]
+        gone = {id(entry) for entry in removed}
+        for other in list(self.cursors.values()):
+            if id(self.anchor_entry(other)) in gone:
+                del self.cursors[other.cursor_id]
+        self.entries = [entry for entry in self.entries if id(entry) not in gone]
+        self.tool_calls = {k: v for k, v in self.tool_calls.items() if id(v) not in gone}
+        self._messages = {k: v for k, v in self._messages.items() if id(v) not in gone}
+        self._compactions = {k: v for k, v in self._compactions.items() if id(v) not in gone}
+        shown = {block.terminal_id for call in removed for block in _terminal_blocks(call)}
+        shown -= {
+            b.terminal_id for call in self.tool_calls.values() for b in _terminal_blocks(call)
+        }
+        shown -= {getattr(work, "terminal_id", None) for work in self.background}
+        for terminal_id in shown:
+            self.terminals.pop(terminal_id, None)
+        return [EntriesRemoved(removed), SessionChanged("cursors")]
 
     def _subagent_update(self, update: SubagentUpdate) -> list[Change]:
         entry = self.subagents.get(update.session_id)
@@ -822,8 +923,14 @@ class SessionState:
                 self.stop_reason = stop
                 error = update.error if is_set(update.error) else None
                 self.last_error = error
-                if is_set(update.usage) and update.usage is not None:
-                    self.last_turn_usage = update.usage
+                # The turn's token_usage updates are its usage. The idle state's `usage`
+                # (removed from ACP, still sent by agents in transition) counts the same
+                # tokens again, so it is only the fallback.
+                turn_usage, self._turn_usage = self._turn_usage, None
+                if turn_usage is None and is_set(update.usage):
+                    turn_usage = update.usage
+                if turn_usage is not None:
+                    self.last_turn_usage = turn_usage
                 if error is not None and error.code == QUOTA_EXCEEDED:
                     detail = quota_error_detail(error.message, error.data, self.quota)
                     changes += self.add_notice("error", "Quota exceeded", detail)

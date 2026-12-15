@@ -23,11 +23,12 @@ from acptui.protocol.quota import (
     meter_level,
     meter_values,
     pool_state,
+    pool_url,
     quota_error_detail,
     window_label,
 )
 from acptui.protocol.state import NoticeEntry, SessionState
-from acptui.ui.screens.quota import quota_content
+from acptui.ui.screens.quota import quota_content, usage_pages
 
 
 if TYPE_CHECKING:
@@ -198,6 +199,12 @@ def test_quota_error_detail() -> None:
         "Limit\nPlan usage: Weekly limit · resets Fri 09:00 (in 2d 17h)"
     )
     assert quota_error_detail("Limit", {}, snapshot(), NOW) == "Limit"
+    # A pool with a usage page: its link is the last line.
+    linked = QuotaState()
+    linked.replace([pool(poolId="plan", label="Plan usage", url="https://example.com/usage")])
+    assert quota_error_detail("Limit", {"poolId": "plan"}, linked, NOW) == (
+        "Limit\nPlan usage\nhttps://example.com/usage"
+    )
     assert quota_error_detail("Limit", "not an object", snapshot(), NOW) == "Limit"
     assert quota_error_detail("Limit", None, snapshot(), NOW) == "Limit"
 
@@ -231,6 +238,49 @@ def test_a_turn_failing_as_overloaded_says_to_retry() -> None:
     assert notice.severity == "warning"
     assert notice.title == "The agent is overloaded: try again later"
     assert notice.description == "Upstream model is overloaded"
+
+
+def test_only_web_links_are_usage_pages() -> None:
+    assert pool_url(pool()) is None
+    assert pool_url(pool(url=None)) is None
+    assert (
+        pool_url(pool(url="https://example.com/usage?tab=1")) == "https://example.com/usage?tab=1"
+    )
+    assert pool_url(pool(url="http://localhost:8080/usage")) == "http://localhost:8080/usage"
+    for unsafe in (
+        "javascript:alert(1)",
+        "file:///etc/passwd",
+        "example.com/usage",
+        "https://",
+        "",
+    ):
+        assert pool_url(pool(url=unsafe)) is None, unsafe
+
+
+def test_quota_view_links_the_usage_pages() -> None:
+    state = QuotaState()
+    state.replace(
+        [
+            pool(poolId="a", label="A"),
+            pool(poolId="b", label="B", url="https://example.com/b"),
+            pool(poolId="c", label="C", url="javascript:alert(1)"),
+            pool(poolId="d", label="D", url="https://example.com/d"),
+        ],
+        NOW,
+    )
+    assert usage_pages(state) == ["https://example.com/b", "https://example.com/d"]
+    content = quota_content(state, NOW)
+    assert "javascript" not in content.plain
+    # Each link runs the screen's action with its position among the usage pages.
+    clicks = {
+        content.plain[span.start : span.end]: span.style.meta["@click"]
+        for span in content.spans
+        if not isinstance(span.style, str) and "@click" in span.style.meta
+    }
+    assert clicks == {
+        "https://example.com/b": "screen.open_usage_page(0)",
+        "https://example.com/d": "screen.open_usage_page(1)",
+    }
 
 
 def test_quota_view_text() -> None:

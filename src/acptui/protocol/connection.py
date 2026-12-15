@@ -57,8 +57,10 @@ from aclientp.schema.v2 import (
     RequestPermissionResponse,
     ResumeSessionRequest,
     ResumeSessionResponse,
+    RewindSessionRequest,
     SessionOptionsRequest,
     SessionOptionsResponse,
+    SessionRewindCapabilities,
     SessionStatusRequest,
     SessionStatusResponse,
     SetConfigOptionBooleanRequest,
@@ -117,10 +119,12 @@ CLIENT_CAPABILITIES = ClientCapabilities(
     session=ClientSessionCapabilities(
         prompt_suggestions=PromptSuggestionsCapabilities(),
         commands=CommandsCapabilities(skill=CommandsSkillCapabilities()),
+        rewind=SessionRewindCapabilities(),
     ),
 )
 """Everything acptui supports: terminal auth, form and URL elicitation, prompt
-suggestions (text and resource links) and skill commands."""
+suggestions (text and resource links), skill commands and session rewind (it applies
+``session_rewound``, so agents may offer cursors to rewind to)."""
 
 
 class AgentEvents(Protocol):
@@ -572,6 +576,15 @@ class AgentConnection:
         )
         _apply_setup(request, fields)
         return await self.connection.fork_session(request)
+
+    async def rewind_session(self, session_id: str, cursor_id: str) -> None:
+        """Rewind a session to a cursor that advertises ``rewind`` (**unstable**).
+
+        The agent removes the history after the cursor and reports it with a
+        ``session_rewound`` update before it answers; files are not restored.
+        """
+        request = RewindSessionRequest(session_id=session_id, cursor_id=cursor_id)
+        await self.connection.rewind_session(request)
 
     async def list_sessions(
         self, cursor: str | None = None, *, archived: str | None = None

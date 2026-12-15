@@ -67,6 +67,7 @@ from acptui.ui.screens.dialogs import (
     ForkScreen,
     HelpScreen,
     LoginScreen,
+    RewindScreen,
     SessionListScreen,
     TextInputScreen,
     method_description,
@@ -300,6 +301,7 @@ class SessionScreen(Screen[None]):
         Binding("alt+f", "toggle_speed", "Fast mode", show=False),
         Binding("ctrl+d", "toggle_diff", "Diff view", show=False),
         Binding("ctrl+f", "fork_session", "Fork", show=False),
+        Binding("f8", "rewind_session", "Rewind", show=False),
         Binding("ctrl+l", "show_log", "Log"),
         Binding("ctrl+b", "toggle_sidebar", "Sidebar"),
         Binding("ctrl+g", "drop_shell_context", "Drop shell output", show=False),
@@ -1318,6 +1320,52 @@ class SessionScreen(Screen[None]):
             state=forked,
         )
         self.notify("Forked: now in the new session", timeout=3)
+
+    def action_rewind_session(self) -> None:
+        """Rewind the session to a point the agent offers (removes what comes after)."""
+        connection = self.connection
+        state = self.state
+        if connection is None or state is None:
+            return
+        if not any(c.can_rewind and c.anchor is not None for c in state.cursors.values()):
+            self.notify("The agent offers no point to rewind to", timeout=2)
+            return
+
+        def chosen(choice: tuple[str | None] | None) -> None:
+            if choice is not None and choice[0] is not None:
+                self.run_worker(
+                    self._rewind(state, choice[0]),
+                    group="session",
+                    exclusive=True,
+                    exit_on_error=False,
+                )
+
+        self.app.push_screen(RewindScreen(state), callback=chosen)
+
+    async def _rewind(self, state: SessionState, cursor_id: str) -> None:
+        connection = self._connection()
+        # A cursor before a user message is "edit that prompt": its text goes back into
+        # the prompt once the agent has removed it.
+        cursor = state.cursors.get(cursor_id)
+        anchor = cursor.anchor if cursor is not None else None
+        entry = state.anchor_entry(cursor) if cursor is not None else None
+        text = (
+            entry.text
+            if isinstance(entry, MessageEntry)
+            and entry.role == "user"
+            and getattr(anchor, "position", None) == "before"
+            else ""
+        )
+        try:
+            # The agent sends session_rewound before it answers: applied by then.
+            await connection.rewind_session(state.session_id, cursor_id)
+        except (RequestError, ConnectionError) as exc:
+            self.notify(f"Could not rewind: {exc}", severity="error")
+            return
+        if text and state is self.state and not self.prompt.text.strip():
+            self.prompt.load_text(text)
+            self.prompt.move_cursor(self.prompt.document.end)
+        self.notify("Rewound: what came after is removed (files are unchanged)", timeout=3)
 
     def action_rename_session(self) -> None:
         """Rename the session."""

@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 import re
 from typing import TYPE_CHECKING, Literal
+from urllib.parse import urlsplit
 
 from aclientp.schema.v2 import QuotaExceededErrorData
 from aclientp.schema.v2.base import is_set
@@ -95,6 +96,22 @@ def meter_level(meter: QuotaMeter) -> MeterLevel | None:
 def pool_name(pool: QuotaPool) -> str:
     """The pool's label, else its id."""
     return _opt(pool.label) or pool.pool_id
+
+
+def pool_url(pool: QuotaPool) -> str | None:
+    """The page where the user sees or manages this pool, if it is a web link.
+
+    The URL is the agent's content: only ``http(s)`` with a host is passed on (anything
+    else is dropped), and it is opened only when the user asks for it.
+    """
+    url = _opt(pool.url)
+    if not url:
+        return None
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    return url if parts.scheme in {"http", "https"} and parts.netloc else None
 
 
 def meter_name(meter: QuotaMeter) -> str:
@@ -247,7 +264,8 @@ def quota_error_detail(
     """A ``-32003`` error for the user: the message, the limit and when it resets.
 
     The limit is named by the snapshot's labels when it has the pool and meter, else
-    by their ids: ``Plan usage: 5-hour limit · resets 18:00 (in 2h 13m)``.
+    by their ids: ``Plan usage: 5-hour limit · resets 18:00 (in 2h 13m)``. A pool with
+    a usage page adds its link as a last line.
     """
     parsed = quota_error_data(data)
     if parsed is None:
@@ -262,4 +280,5 @@ def quota_error_detail(
     resets_at = _opt(parsed.resets_at) or (_opt(meter.resets_at) if meter is not None else None)
     reset = format_reset(resets_at, now) if resets_at else ""
     detail = " · ".join(part for part in (limit, reset) if part)
-    return f"{message}\n{detail}" if detail else message
+    url = pool_url(pool) if pool is not None else None
+    return "\n".join(part for part in (message, detail, url) if part)

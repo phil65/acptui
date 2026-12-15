@@ -76,6 +76,11 @@ def session_commands(screen: SessionScreen) -> Iterator[tuple[str, str, Callable
         "Fork the session, whole or at a point the agent offers",
         screen.action_fork_session,
     )
+    yield (
+        "Rewind session",
+        "Remove the history after a point the agent offers, e.g. to edit a prompt (f8)",
+        screen.action_rewind_session,
+    )
     yield "Rename session", "Set the session title", screen.action_rename_session
     app = screen.app
     if isinstance(app, AcpTui):

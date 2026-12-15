@@ -73,15 +73,20 @@ capability get the message as before (without `delivery`), and `tab` keeps movin
 focus.
 
 The status line shows the agent, the session title, whether the agent is working,
-the account, the quota, background work, mode and model, the context window and the
-cost.
+the account, the quota, background work, mode and model, the context window, the
+cost and the tokens of the last turn. Hovering its right side shows the token counts
+in detail: the last turn's input, output, thinking and cached tokens, and the
+session's total with its models when the agent reports one.
 
 Agents that report their quota (the unstable ACP `quota` capability) get a quota
 summary in the status line: the most-used meter by its window (`quota 5h 42%`, yellow
 from 80 % or when the agent warns, red at the limit), or `quota Plan usage exhausted`
 when a pool is used up. `f4` (or "Quota" in the palette) lists every pool and meter
 with what is used, the amounts and when each resets; `r` there asks the agent again.
-A prompt that fails on a limit (error `-32003`) shows which limit and when it resets.
+A pool can come with a link to the page where you see or manage it: a click on it (or
+`o`, for the first one) opens it in the browser. Only `http(s)` links are shown.
+A prompt that fails on a limit (error `-32003`) shows which limit and when it resets,
+with the pool's link.
 
 ### Keys
 
@@ -103,6 +108,7 @@ A prompt that fails on a limit (error `-32003`) shows which limit and when it re
 | `ctrl+n` | New session |
 | `ctrl+r` | Resume a session (`d` delete, `a` archive, `h` show archived) |
 | `ctrl+f` | Fork the session, whole or at a point the agent offers |
+| `f8` | Rewind the session to a point the agent offers (see below) |
 | `f2` | Rename the session |
 | `ctrl+d` | Diff view: unified / split / auto |
 | `ctrl+l` | Agent log: stderr, and `t` for the protocol traffic |
@@ -307,6 +313,16 @@ with `-o`. If the agent needs a login, acptui says so and the command palette of
 its login methods: "agent" methods log in through the agent, "terminal" methods run
 the agent's login command in the terminal. LLM providers (where agents support it)
 are configured from the palette too.
+
+### Rewind
+
+`f8` (or "Rewind session" in the palette) lists the points the agent can rewind the
+session to, newest first: usually one before each of your prompts. Choosing one removes
+everything after it from the session, for the agent and on screen; the session stays
+the same one. After a rewind to a point before one of your prompts, that prompt is back
+in the editor to change and send again. A rewind cannot be undone, cancels a running
+turn, and does not restore files the removed turns changed. Agents that do not offer
+rewind points get a short note instead (the ACP feature is unstable).
 
 ## Configuration
 

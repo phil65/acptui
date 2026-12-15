@@ -25,6 +25,7 @@ from aclientp.schema.v2 import (
     UnknownContent,
     UnknownToolCallContent,
     UrlElicitationRequest,
+    UserMessageCursorAnchor,
 )
 from aclientp.schema.v2.base import is_set
 import pytest
@@ -208,13 +209,59 @@ async def test_background_work_usage_and_cursors(
     terminal = state.terminals["bg-1"]
     assert terminal.size is not None
     assert terminal.size.cols == 80
+    # The demo sends the turn's tokens as `token_usage` and again with the idle state:
+    # counted once.
     assert state.last_turn_usage is not None
     assert state.last_turn_usage.total_tokens == 1500
     assert state.usage is not None
     assert state.usage.cost is not None
-    (cursor,) = state.cursors.values()
-    assert cursor.can_fork
-    assert cursor.anchor is not None
+    assert state.usage.total is not None
+    assert state.usage.total.total_tokens == 1500
+    # A fork point after the answer, and (acptui advertises `session.rewind`) a rewind
+    # point before the prompt.
+    fork, rewind = sorted(state.cursors.values(), key=lambda c: c.can_rewind)
+    assert (fork.can_fork, fork.can_rewind) == (True, False)
+    assert fork.anchor is not None
+    assert (rewind.can_fork, rewind.can_rewind) == (False, True)
+    assert isinstance(rewind.anchor, UserMessageCursorAnchor)
+    assert rewind.anchor.position == "before"
+
+
+async def test_session_rewind(demo: tuple[AgentConnection, RecordingEvents]) -> None:
+    connection, events = demo
+    state = await run(connection, events, "/echo one")
+    first = len(state.entries)
+    state.stop_reason = None
+    await connection.prompt(state.session_id, [TextContent(text="/echo two")])
+    await wait_for(lambda: state.stop_reason is not None)
+    assert len(state.entries) > first
+    cursors = [c for c in state.cursors.values() if c.can_rewind]
+    assert len(cursors) == 2
+    second = next(c for c in cursors if state.anchor_index(c) == first)
+
+    # The agent sends `session_rewound` before it answers: applied when the call returns.
+    await connection.rewind_session(state.session_id, second.cursor_id)
+
+    assert len(state.entries) == first
+    assert "two" not in last_text(state)
+    assert second.cursor_id not in state.cursors
+    assert [c.can_rewind for c in state.cursors.values()].count(True) == 1
+    # A cursor is good for one rewind: the agent rejects it afterwards.
+    with pytest.raises(RequestError) as refused:
+        await connection.rewind_session(state.session_id, second.cursor_id)
+    assert refused.value.code == -32602
+    # The session goes on from there, and a replay has only what remains.
+    state.stop_reason = None
+    await connection.prompt(state.session_id, [TextContent(text="/echo three")])
+    await wait_for(lambda: state.stop_reason is not None)
+    assert "three" in last_text(state)
+    replayed = events.track(state.session_id, str(connection.cwd))
+    await connection.resume_session(state.session_id, replay=True)
+    await wait_for(lambda: not replayed.replaying and bool(replayed.entries))
+    texts = " ".join(e.text for e in replayed.entries if isinstance(e, MessageEntry))
+    assert "one" in texts
+    assert "three" in texts
+    assert "two" not in texts
 
 
 async def test_extensions_and_command_permission(
@@ -289,7 +336,7 @@ async def test_session_management(demo: tuple[AgentConnection, RecordingEvents])
     options = await connection.session_options()
     assert options.config_options
 
-    (cursor_id,) = state.cursors
+    (cursor_id,) = (c.cursor_id for c in state.cursors.values() if c.can_fork)
     fork = await connection.fork_session(session_id, cursor_id)
     whole = await connection.fork_session(session_id)
     assert fork.session_id != whole.session_id != session_id
