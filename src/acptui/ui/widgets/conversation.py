@@ -9,7 +9,13 @@ from textual.binding import Binding
 from textual.containers import VerticalScroll
 from textual.message import Message
 
-from acptui.protocol.state import EntryAdded, EntryChanged, SessionChanged, TerminalChanged
+from acptui.protocol.state import (
+    EntriesRemoved,
+    EntryAdded,
+    EntryChanged,
+    SessionChanged,
+    TerminalChanged,
+)
 from acptui.ui.block_actions import block_svg, block_text
 from acptui.ui.widgets.blocks import (
     AgentMessageView,
@@ -201,6 +207,8 @@ class ConversationView(VerticalScroll):
                     self._unmounted[view] = True  # refreshed once it is mounted
                     return
                 await self._refresh_view(view)
+            case EntriesRemoved(entries=entries):
+                await self._remove_entries(entries)
             case TerminalChanged(terminal=terminal):
                 await self._mount_new()
                 for terminal_view in self.query(TerminalView):
@@ -214,6 +222,14 @@ class ConversationView(VerticalScroll):
                     for thought in self.query(ThoughtView):
                         await thought.finish()
                 self.post_message(self.SessionFieldChanged(field))
+
+    async def _remove_entries(self, entries: list[Entry]) -> None:
+        """Take the blocks of removed entries off the screen (a rewind)."""
+        views = [view for entry in entries if (view := self._views.pop(entry, None)) is not None]
+        mounted = [view for view in views if self._unmounted.pop(view, None) is None]
+        if self.block_cursor in mounted:
+            self._set_cursor(None)
+        await self.remove_children(mounted)
 
     @staticmethod
     async def _refresh_view(view: Widget) -> None:

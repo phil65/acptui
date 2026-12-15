@@ -10,6 +10,7 @@ from textual.binding import Binding
 from textual.containers import Vertical, VerticalScroll
 from textual.content import Content
 from textual.screen import ModalScreen
+from textual.style import Style
 from textual.widgets import Static
 
 from acptui.protocol.connection import AgentError
@@ -20,6 +21,7 @@ from acptui.protocol.quota import (
     meter_values,
     pool_name,
     pool_state,
+    pool_url,
     window_label,
 )
 from acptui.ui.screens.dialogs import DIALOG_CSS
@@ -52,13 +54,18 @@ def _bar(meter: QuotaMeter) -> Content:
 
 
 def quota_content(state: QuotaState, now: datetime | None = None) -> Content:
-    """The snapshot as text: pools in the agent's order, two lines per meter."""
+    """The snapshot as text: pools in the agent's order, two lines per meter.
+
+    A pool's usage page (``url``, web links only) is a line of its own that opens the
+    page when clicked: see :func:`usage_pages`.
+    """
     if state.received_at is None:
         return Content("No quota data yet.")
     if not state.pools:
         return Content("The agent has no quota data for this account.")
     now = now or datetime.now(UTC).astimezone()
     lines: list[Content] = []
+    links: list[str] = []
     for pool in state.pools:
         header: list[tuple[str, str] | str] = [(pool_name(pool), "bold")]
         if (pstate := pool_state(pool)) is not None:
@@ -66,6 +73,11 @@ def quota_content(state: QuotaState, now: datetime | None = None) -> Content:
         lines.append(Content.assemble(*header))
         if is_set(pool.description) and pool.description:
             lines.append(Content.assemble("  ", (pool.description, "$text-muted")))
+        if url := pool_url(pool):
+            # A click runs QuotaScreen.action_open_usage_page with the pool's position.
+            click = Style.from_meta({"@click": f"screen.open_usage_page({len(links)})"})
+            links.append(url)
+            lines.append(Content.assemble("  ", (url, Style(underline=True) + click)))
         if not pool.meters:
             lines.append(Content.assemble("  ", ("no meters", "$text-muted")))
         for meter in pool.meters:
@@ -86,6 +98,11 @@ def quota_content(state: QuotaState, now: datetime | None = None) -> Content:
     return Content("\n").join(lines[:-1])
 
 
+def usage_pages(state: QuotaState) -> list[str]:
+    """The usage pages of the snapshot's pools, in the order :func:`quota_content` links them."""
+    return [url for pool in state.pools if (url := pool_url(pool))]
+
+
 class QuotaScreen(ModalScreen[None]):
     """The agent's quota pools and meters; follows ``quota/status_update`` while open."""
 
@@ -93,6 +110,7 @@ class QuotaScreen(ModalScreen[None]):
     BINDINGS: ClassVar = [
         Binding("escape", "close", "Close"),
         Binding("r", "refresh_quota", "Refresh"),
+        Binding("o", "open_usage_page", "Usage page"),
     ]
 
     def __init__(self, connection: AgentConnection) -> None:
@@ -119,7 +137,8 @@ class QuotaScreen(ModalScreen[None]):
             if state.received_at is not None
             else ""
         )
-        self.query_one("#dialog-hint", Static).update(f"{received}r: refresh · escape: close")
+        page = "o: usage page · " if usage_pages(state) else ""
+        self.query_one("#dialog-hint", Static).update(f"{received}r: refresh · {page}escape: close")
 
     @work(exclusive=True)
     async def action_refresh_quota(self) -> None:
@@ -129,6 +148,17 @@ class QuotaScreen(ModalScreen[None]):
         except (RequestError, ConnectionError, AgentError) as exc:
             self.notify(f"The agent cannot report quota: {exc}", severity="warning")
         self.show_quota()
+
+    def action_open_usage_page(self, index: int = 0) -> None:
+        """Open a pool's usage page in the browser (``o``: the first one; or a click on it).
+
+        The link is the agent's: it opens only on this user action, and only web links
+        are offered (see :func:`acptui.protocol.quota.pool_url`).
+        """
+        pages = usage_pages(self.connection.quota)
+        if 0 <= index < len(pages):
+            self.app.open_url(pages[index])
+            self.notify(pages[index], title="Opening link", markup=False)
 
     def action_close(self) -> None:
         """Close."""

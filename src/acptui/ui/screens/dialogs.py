@@ -33,7 +33,7 @@ from acptui.ui.markdown import AgentMarkdown, summary_markdown
 
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from aclientp.schema.v2 import AuthMethod, SessionConfigOption, SessionInfo
     from textual.app import ComposeResult
@@ -303,24 +303,35 @@ def describe_anchor(cursor: CursorState, state: SessionState) -> str:
 class ForkScreen(ModalScreen[tuple[str | None] | None]):
     """Choose where to fork: the whole session, or at one of the agent's cursors."""
 
-    DEFAULT_CSS = "ForkScreen {" + DIALOG_CSS + "}"
+    DEFAULT_CSS = "ForkScreen, RewindScreen {" + DIALOG_CSS + "}"
     BINDINGS: ClassVar = [Binding("escape", "dismiss_none", "Close")]
+    TITLE_TEXT: ClassVar = "Fork the session"
+    HINT: ClassVar = "enter: fork · escape: close"
 
     def __init__(self, state: SessionState) -> None:
         super().__init__()
         self.state = state
 
+    def options(self) -> list[Option]:
+        """What can be chosen: the whole session, then the cursors that fork."""
+        return [
+            Option("The whole session", id="whole"),
+            *self.cursor_options(lambda cursor: cursor.can_fork),
+        ]
+
+    def cursor_options(self, usable: Callable[[CursorState], bool]) -> list[Option]:
+        """One option per cursor that is ``usable`` and has a place in the timeline."""
+        return [
+            Option(Content(describe_anchor(cursor, self.state)), id=f"c:{cursor.cursor_id}")
+            for cursor in self.state.cursors.values()
+            if usable(cursor) and cursor.anchor is not None
+        ]
+
     def compose(self) -> ComposeResult:
         with Vertical(id="dialog"):
-            yield Static("Fork the session", id="dialog-title")
-            options = [Option("The whole session", id="whole")]
-            options += [
-                Option(Content(describe_anchor(cursor, self.state)), id=f"c:{cursor.cursor_id}")
-                for cursor in self.state.cursors.values()
-                if cursor.can_fork and cursor.anchor is not None
-            ]
-            yield OptionList(*options, id="cursors")
-            yield Static("enter: fork · escape: close", id="dialog-hint")
+            yield Static(self.TITLE_TEXT, id="dialog-title")
+            yield OptionList(*self.options(), id="cursors")
+            yield Static(self.HINT, id="dialog-hint")
 
     def on_mount(self) -> None:
         options = self.query_one(OptionList)
@@ -334,6 +345,20 @@ class ForkScreen(ModalScreen[tuple[str | None] | None]):
     def action_dismiss_none(self) -> None:
         """Close."""
         self.dismiss(None)
+
+
+class RewindScreen(ForkScreen):
+    """Choose the point to rewind the session to (cursors the agent can rewind at).
+
+    Newest first: the usual pick is the last prompt. Dismisses like :class:`ForkScreen`,
+    with ``(cursor_id,)``.
+    """
+
+    TITLE_TEXT: ClassVar = "Rewind the session: what comes after is removed"
+    HINT: ClassVar = "enter: rewind (cannot be undone; files stay as they are) · escape: close"
+
+    def options(self) -> list[Option]:
+        return self.cursor_options(lambda cursor: cursor.can_rewind)[::-1]
 
 
 def _select_values(option: SelectSessionConfigOption) -> list[tuple[str, str, str]]:
@@ -740,6 +765,7 @@ A terminal UI for AI coding agents speaking **ACP v2**.
 | `ctrl+o` | Session options: mode, model, ... |
 | `ctrl+n` | New session |
 | `ctrl+r` | Resume a session |
+| `f8` | Rewind the session to an earlier prompt (if the agent offers it) |
 | `ctrl+d` | Diff view: unified / split / auto |
 | `ctrl+l` | Agent log (stderr and protocol traffic) |
 | `f4` | Quota: the agent's usage limits and when they reset (if it reports them) |

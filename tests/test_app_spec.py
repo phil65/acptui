@@ -8,7 +8,13 @@ from acptui.config import Settings
 from acptui.protocol.connection import SessionSetup
 from acptui.protocol.state import MessageEntry
 from acptui.ui.app import AcpTui, session_commands
-from acptui.ui.screens.dialogs import ConfirmScreen, ForkScreen, SessionListScreen, TextInputScreen
+from acptui.ui.screens.dialogs import (
+    ConfirmScreen,
+    ForkScreen,
+    RewindScreen,
+    SessionListScreen,
+    TextInputScreen,
+)
 from acptui.ui.screens.elicitation import FormElicitationScreen, UrlElicitationScreen
 from acptui.ui.screens.log import LogScreen
 from acptui.ui.screens.permission import OptionButton, PermissionScreen
@@ -285,7 +291,58 @@ async def test_providers_dialog(demo_spec: AgentSpec, workdir: Path) -> None:
         await until(pilot, lambda: providers.providers["backup"].current is not None)
 
 
-async def test_quota_indicator_view_and_quota_exceeded(demo_spec: AgentSpec, workdir: Path) -> None:
+async def test_rewind_removes_the_last_exchange_and_gives_the_prompt_back(
+    demo_spec: AgentSpec, workdir: Path
+) -> None:
+    app = AcpTui(Settings(), workdir, demo_spec)
+    async with app.run_test(size=SIZE) as pilot:
+        screen = await connected(pilot, app)
+        await pilot.press("f8")  # nothing to rewind to yet
+        assert app.screen is screen
+        await send(pilot, "/echo one")
+        await until(pilot, lambda: stop_reason(screen) == "end_turn")
+        state = screen.state
+        assert state is not None
+        state.stop_reason = None
+        await send(pilot, "/echo two")
+        await until(pilot, lambda: stop_reason(screen) == "end_turn")
+        await until(pilot, lambda: len(screen.query(UserMessageView)) == 2)
+        entries = len(state.entries)
+
+        await pilot.press("f8")
+        assert isinstance(app.screen, RewindScreen)
+        options = app.screen.query_one(OptionList)
+        assert options.option_count == 2  # one point before each prompt, newest first
+        assert "/echo two" in str(options.get_option_at_index(0).prompt)
+        await pilot.press("enter")
+
+        await until(pilot, lambda: len(state.entries) < entries)
+        await until(pilot, lambda: len(screen.query(UserMessageView)) == 1)
+        assert not any(isinstance(e, MessageEntry) and "two" in e.text for e in state.entries)
+        # "Edit the prompt": the removed prompt is back in the editor.
+        await until(pilot, lambda: screen.prompt.text == "/echo two")
+        assert state.session_id == screen.state.session_id  # the same session
+
+
+async def test_status_line_tooltip_has_the_token_counts(
+    demo_spec: AgentSpec, workdir: Path
+) -> None:
+    app = AcpTui(Settings(), workdir, demo_spec)
+    async with app.run_test(size=SIZE) as pilot:
+        screen = await connected(pilot, app)
+        right = screen.status.query_one("#status-right")
+        assert right.tooltip is None
+        await send(pilot, "/echo one")
+        await until(pilot, lambda: stop_reason(screen) == "end_turn")
+        await until(pilot, lambda: right.tooltip is not None)
+        # One turn of the demo: 1500 tokens, sent as token_usage and with the idle state.
+        assert right.tooltip == "Last turn: 1.5k tokens (1.2k in, 300 out)\nSession: 1.5k tokens"
+        assert "turn 1.5k tok" in str(right.render())
+
+
+async def test_quota_indicator_view_and_quota_exceeded(
+    demo_spec: AgentSpec, workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     app = AcpTui(Settings(), workdir, demo_spec)
     async with app.run_test(size=SIZE) as pilot:
         screen = await connected(pilot, app)
@@ -304,6 +361,15 @@ async def test_quota_indicator_view_and_quota_exceeded(demo_spec: AgentSpec, wor
         assert "5-hour limit (5h)" in body
         assert "$12.40 of $50.00" in body
         assert "Not enabled for this account" in body
+        # The plan's usage page: shown, and opened only when the user asks for it.
+        assert "https://example.com/settings/usage" in body
+        opened: list[str] = []
+        monkeypatch.setattr(app, "open_url", opened.append)
+        await pilot.press("o")
+        assert opened == ["https://example.com/settings/usage"]
+        row = next(i for i, line in enumerate(body.splitlines()) if "https://" in line)
+        await pilot.click("#quota-body", offset=(body.splitlines()[row].index("https://") + 3, row))
+        assert opened == ["https://example.com/settings/usage"] * 2
         await pilot.press("r")
         await pilot.press("escape")
         await until(pilot, lambda: app.screen is screen)

@@ -12,6 +12,7 @@ from acptui.ui.render import human_tokens
 
 
 if TYPE_CHECKING:
+    from aclientp.schema.v2 import Usage as TokenCounts
     from textual.app import ComposeResult
 
     from acptui.protocol.quota import MeterLevel, QuotaState
@@ -27,6 +28,38 @@ QUOTA_STYLES: dict[MeterLevel | None, str] = {
     "unknown": "$text-muted",
 }
 """Styles of the quota indicator by meter level (``ok``: plain)."""
+
+
+def _tokens(usage: TokenCounts) -> str:
+    """``1.5k tokens (1.2k in, 300 out, 800 cached)``: the counts the agent reported."""
+    parts = [
+        f"{human_tokens(count)} {label}"
+        for label, count in (
+            ("in", usage.input_tokens),
+            ("out", usage.output_tokens),
+            ("thinking", usage.thought_tokens),
+            ("cached", usage.cached_read_tokens),
+        )
+        if isinstance(count, int)
+    ]
+    text = f"{human_tokens(usage.total_tokens)} tokens"
+    return f"{text} ({', '.join(parts)})" if parts else text
+
+
+def token_details(state: SessionState) -> str | None:
+    """The token counts behind the status line, for its tooltip (``None``: none reported).
+
+    The last turn's tokens, and the session's total with its models when the agent
+    reports one (``cumulativeUsage``).
+    """
+    lines: list[str] = []
+    if (turn := state.last_turn_usage) is not None:
+        lines.append(f"Last turn: {_tokens(turn)}")
+    if state.usage is not None and (total := state.usage.total) is not None:
+        lines.append(f"Session: {_tokens(total)}")
+        if is_set(total.models):
+            lines += [f"  {entry.model}: {_tokens(entry.usage)}" for entry in total.models or ()]
+    return "\n".join(lines) or None
 
 
 class StatusBar(Horizontal):
@@ -84,7 +117,11 @@ class StatusBar(Horizontal):
         if state is not None and state.title:
             left.append(("  " + state.title, "$text-muted"))
         self.query_one("#status-left", Static).update(Content.assemble(*left))
-        self.query_one("#status-right", Static).update(self._right())
+        right = self.query_one("#status-right", Static)
+        right.update(self._right())
+        details = token_details(state) if state is not None else None
+        if right.tooltip != details:
+            right.tooltip = details
 
     def _right(self) -> Content:
         state = self.state

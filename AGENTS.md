@@ -22,7 +22,9 @@ there is no v1 code path. AGPL-3.0-or-later; a few UI pieces are adapted from to
     upserts with v2 patch semantics (`MISSING` = unchanged, `None` = clear) into
     timeline entries (`MessageEntry`, `ToolCallEntry`, `PlanEntry`, `NoticeEntry`,
     `CompactionEntry`, `SubagentEntry`) plus terminals, cursors, commands, config
-    options, usage, suggestions, background work.
+    options, usage, suggestions, background work. A turn's tokens are its `token_usage`
+    updates added up (`add_usage`); the idle state's `usage` only counts without them.
+    `session_rewound` removes the entries after its cursor (`_rewound` → `EntriesRemoved`).
   - `quota.py`: `QuotaState` (the connection's quota snapshot, `AgentConnection.quota`)
     and its text: status line indicator, reset times, `-32003` error detail (unstable).
   - `prompt.py` (prompt text + `@` mentions -> content blocks), `content.py` (blocks
@@ -120,9 +122,9 @@ uv run acptui run demo        # try it
 
 | Spec | URL | Targets | Code | Update check |
 |---|---|---|---|---|
-| Agent Client Protocol v2 (draft) | https://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v2.0.0-beta.6 | via `aclientp>=0.15.0`, which pins `schema-v2.0.0-beta.6` (aclientp `schema/v2/VERSION`); `InitializeRequest(protocol_version=2)` | `src/acptui/protocol/` | `python -m aclientp.schema_reference --protocol 2 latest` (in aclientp), aclientp releases |
+| Agent Client Protocol v2 (draft) | https://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v2.0.0-beta.7 | via `aclientp>=0.19.0`, which pins `schema-v2.0.0-beta.7` (aclientp `schema/v2/VERSION`) and has token usage (`token_usage`, `cumulativeUsage`: upstream #3129, in no schema release yet); `InitializeRequest(protocol_version=2)` | `src/acptui/protocol/` | `python -m aclientp.schema_reference --protocol 2 latest` (in aclientp), aclientp releases |
 | ACP prompt delivery: steer and queue (RFD, unstable) | https://github.com/agentclientprotocol/agent-client-protocol/pull/1261 (`docs/rfds/v2/prompt-delivery.mdx`) | revision 2026-10-24, via `aclientp>=0.15.0` (`PromptRequest.delivery`, `PromptCapabilities.delivery`) | `protocol/connection.py` `deliveries` / `prompt`, `protocol/state.py` `pending`, `ui/screens/session.py`, `demo.py` | the PR's RFD file |
-| ACP quota status (RFD "Quotas and Limits", unstable) | https://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v2.0.0-beta.6 | schema `v2.0.0-beta.6`, via `aclientp>=0.15.0` (`QuotaPool`, `quota_status`, `QUOTA_EXCEEDED`, `OVERLOADED`) | `protocol/quota.py`, `protocol/connection.py` `quota` / `refresh_quota`, `ui/screens/quota.py`, `ui/widgets/status.py`, `demo.py` `DemoQuota` | the RFD in the ACP repo (`docs/rfds/`), aclientp releases |
+| ACP quota status (RFD "Quotas and Limits", unstable) | https://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v2.0.0-beta.7 | schema `v2.0.0-beta.7` (the pool `url`), via `aclientp>=0.19.0` (`QuotaPool`, `quota_status`, `QUOTA_EXCEEDED`, `OVERLOADED`) | `protocol/quota.py` (`pool_url`), `protocol/connection.py` `quota` / `refresh_quota`, `ui/screens/quota.py`, `ui/widgets/status.py`, `demo.py` `DemoQuota` | the RFD in the ACP repo (`docs/rfds/`), aclientp releases |
 | ACP Streamable HTTP & WebSocket transport (RFD, experimental) | https://agentclientprotocol.com/rfds/streamable-http-websocket-transport | via aclientp (`aclientp.ws_transport`) | `src/acptui/protocol/connection.py`, `src/acptui/serve.py` | same URL |
 | Terminal desktop notifications (OSC 777 / OSC 9 / OSC 99) | https://sw.kovidgoyal.net/kitty/desktop-notifications/ | unpinned (OSC 99 per kitty; OSC 9 / 777 are de-facto conventions without a spec) | `src/acptui/notify.py` | n/a |
 

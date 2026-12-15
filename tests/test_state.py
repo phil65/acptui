@@ -12,12 +12,16 @@ from aclientp.schema.v2 import (
     CompactionUpdate,
     Content,
     Cost,
+    CumulativeUsage,
+    CursorAnchor,
     CursorCapabilities,
     CursorForkCapabilities,
+    CursorRewindCapabilities,
     CursorToolCallAnchor,
     CursorUpdate,
     Error,
     IdleStateSessionUpdate,
+    ModelUsage,
     Notice,
     PlanEntry as SchemaPlanEntry,
     PlanItems,
@@ -26,24 +30,29 @@ from aclientp.schema.v2 import (
     ReplayComplete,
     RunningStateSessionUpdate,
     SessionInfoUpdate,
+    SessionRewound,
     Terminal,
     TerminalExitStatus,
     TerminalOutput,
     TerminalOutputChunk,
     TerminalUpdate,
     TextContent,
+    TokenUsage,
     ToolCallCancelCapabilities,
     ToolCallCapabilities,
     ToolCallContentChunk,
     ToolCallSessionUpdate,
     UnknownSessionUpdate,
+    Usage,
     UsageUpdate,
     UserMessage,
     UserMessageChunk,
+    UserMessageCursorAnchor,
 )
 
 from acptui.protocol.state import (
     CompactionEntry,
+    EntriesRemoved,
     EntryAdded,
     EntryChanged,
     MessageEntry,
@@ -53,7 +62,9 @@ from acptui.protocol.state import (
     SessionState,
     TerminalChanged,
     ToolCallEntry,
+    add_usage,
 )
+from acptui.ui.widgets.status import token_details
 
 
 def _state() -> SessionState:
@@ -293,6 +304,86 @@ def test_session_level_updates() -> None:
     assert (state.usage.used, state.usage.size, state.usage.cost) == (60, 200, None)
 
 
+def test_a_turns_token_usage_updates_are_its_usage() -> None:
+    state = _state()
+    state.apply(RunningStateSessionUpdate())
+    state.apply(
+        TokenUsage(usage=Usage(total_tokens=10, input_tokens=7, output_tokens=3), model="m")
+    )
+    state.apply(TokenUsage(usage=Usage(total_tokens=5)))  # only the required count
+    assert state.last_turn_usage is None  # the turn is not over
+    # An agent in transition reports the same tokens once more with the idle state.
+    legacy = Usage(total_tokens=15, input_tokens=12, output_tokens=3)
+    state.apply(IdleStateSessionUpdate(stop_reason="end_turn", usage=legacy))
+    assert state.last_turn_usage == Usage(total_tokens=15, input_tokens=7, output_tokens=3)
+
+    # Between turns it belongs to no turn; the next turn starts at zero.
+    state.apply(TokenUsage(usage=Usage(total_tokens=99)))
+    state.apply(RunningStateSessionUpdate())
+    state.apply(TokenUsage(usage=Usage(total_tokens=4)))
+    state.apply(IdleStateSessionUpdate(stop_reason="end_turn"))
+    assert state.last_turn_usage == Usage(total_tokens=4)
+
+
+def test_idle_usage_is_the_turns_usage_without_token_usage() -> None:
+    state = _state()
+    state.apply(RunningStateSessionUpdate())
+    usage = Usage(total_tokens=15, input_tokens=12, output_tokens=3)
+    state.apply(IdleStateSessionUpdate(stop_reason="end_turn", usage=usage))
+    assert state.last_turn_usage == usage
+    # A turn that reports nothing keeps the last one on display.
+    state.apply(RunningStateSessionUpdate())
+    state.apply(IdleStateSessionUpdate(stop_reason="end_turn"))
+    assert state.last_turn_usage == usage
+
+
+def test_add_usage_sums_the_counts_either_side_reports() -> None:
+    first = Usage(total_tokens=10, input_tokens=7, output_tokens=3, cached_read_tokens=2)
+    assert add_usage(None, first) is first
+    total = add_usage(first, Usage(total_tokens=5, output_tokens=1, thought_tokens=1))
+    assert total == Usage(
+        total_tokens=15, input_tokens=7, output_tokens=4, thought_tokens=1, cached_read_tokens=2
+    )
+
+
+def test_cumulative_usage_is_a_patch_value_replaced_as_a_whole() -> None:
+    state = _state()
+    assert token_details(state) is None
+    per_model = [ModelUsage(model="m-1", usage=Usage(total_tokens=900, input_tokens=800))]
+    state.apply(UsageUpdate(cumulative_usage=CumulativeUsage(total_tokens=900, models=per_model)))
+    state.apply(UsageUpdate(used=50, size=100))  # omitted: kept
+    assert state.usage is not None
+    assert state.usage.total is not None
+    assert (state.usage.used, state.usage.total.total_tokens) == (50, 900)
+    # Each report is the agent's whole total: never added to the last one.
+    state.apply(UsageUpdate(cumulative_usage=CumulativeUsage(total_tokens=1000)))
+    assert state.usage.total == CumulativeUsage(total_tokens=1000)
+    state.apply(UsageUpdate(cumulative_usage=None))
+    assert state.usage.total is None
+    assert state.usage.used == 50
+
+
+def test_token_details_name_the_turn_the_session_and_its_models() -> None:
+    state = _state()
+    state.apply(RunningStateSessionUpdate())
+    state.apply(TokenUsage(usage=Usage(total_tokens=1500, input_tokens=1200, output_tokens=300)))
+    state.apply(IdleStateSessionUpdate(stop_reason="end_turn"))
+    assert token_details(state) == "Last turn: 1.5k tokens (1.2k in, 300 out)"
+    per_model = [ModelUsage(model="m-1", usage=Usage(total_tokens=12_000))]
+    state.apply(
+        UsageUpdate(
+            cumulative_usage=CumulativeUsage(
+                total_tokens=12_000, cached_read_tokens=4000, models=per_model
+            )
+        )
+    )
+    assert token_details(state) == (
+        "Last turn: 1.5k tokens (1.2k in, 300 out)\n"
+        "Session: 12.0k tokens (4.0k cached)\n"
+        "  m-1: 12.0k tokens"
+    )
+
+
 def test_compactions() -> None:
     state = _state()
     state.apply(CompactionSummaryChunk(compaction_id="c", content=TextContent(text="sum")))
@@ -331,6 +422,68 @@ def _cursor(
 ) -> CursorUpdate:
     caps = CursorCapabilities(fork=CursorForkCapabilities())
     return CursorUpdate(cursor_id=cursor_id, anchor=anchor, capabilities=caps)
+
+
+def _rewind_cursor(cursor_id: str, anchor: CursorAnchor) -> CursorUpdate:
+    caps = CursorCapabilities(rewind=CursorRewindCapabilities())
+    return CursorUpdate(cursor_id=cursor_id, anchor=anchor, capabilities=caps)
+
+
+def test_a_rewind_removes_what_comes_after_the_cursor() -> None:
+    state = _forkable()
+    state.apply(_rewind_cursor("r1", UserMessageCursorAnchor(message_id="u1", position="before")))
+    state.apply(_rewind_cursor("r2", UserMessageCursorAnchor(message_id="u2", position="before")))
+    state.apply(_cursor("c1", AgentMessageCursorAnchor(message_id="a1", position="after")))
+    state.apply(_cursor("c2", AgentMessageCursorAnchor(message_id="a2", position="after")))
+    assert [(c.can_fork, c.can_rewind) for c in state.cursors.values()] == [
+        (False, True),
+        (False, True),
+        (True, False),
+        (True, False),
+    ]
+    second = state.entries[3:]
+
+    changes = state.apply(SessionRewound(cursor_id="r2"))
+
+    assert changes == [EntriesRemoved(second), SessionChanged("cursors")]
+    assert [e.text for e in state.entries if isinstance(e, MessageEntry)] == ["first", "one"]
+    assert "t1" in state.tool_calls  # before the cursor: kept
+    # The cursor named and the one on a removed message are gone; the others still hold.
+    assert sorted(state.cursors) == ["c1", "r1"]
+    assert state.title == "Work"  # not history
+    # The removed message's ID can come again (the edited prompt): a new entry.
+    state.apply(UserMessageChunk(message_id="u2", content=TextContent(text="second, edited")))
+    assert [e.text for e in state.entries if isinstance(e, MessageEntry)][-1] == "second, edited"
+
+
+def test_a_rewind_removes_tool_calls_with_their_terminals_but_not_plans() -> None:
+    state = _state()
+    shared, own = Terminal(terminal_id="shared"), Terminal(terminal_id="own")
+    state.apply(ToolCallSessionUpdate(tool_call_id="t0", title="Kept", content=[shared]))
+    state.apply(UserMessageChunk(message_id="u1", content=TextContent(text="first")))
+    state.apply(_rewind_cursor("r1", UserMessageCursorAnchor(message_id="u1", position="after")))
+    state.apply(ToolCallSessionUpdate(tool_call_id="t1", title="Run", content=[shared, own]))
+    state.apply(TerminalUpdate(terminal_id="shared", command="a"))
+    state.apply(TerminalUpdate(terminal_id="own", command="b"))
+    state.apply(PlanUpdate(plan=PlanItems(plan_id="p1", entries=[])))
+    state.apply(Notice(severity="info", title="Hi"))
+
+    state.apply(SessionRewound(cursor_id="r1"))
+
+    assert [type(e) for e in state.entries] == [ToolCallEntry, MessageEntry, PlanEntry]
+    assert list(state.tool_calls) == ["t0"]
+    assert list(state.terminals) == ["shared"]  # still shown by the tool call that stays
+
+
+def test_a_rewind_to_an_unknown_place_says_so() -> None:
+    state = _forkable()
+    entries = list(state.entries)
+    changes = state.apply(SessionRewound(cursor_id="never announced"))
+    assert state.entries[:-1] == entries  # nothing removed
+    notice = state.entries[-1]
+    assert isinstance(notice, NoticeEntry)
+    assert (notice.severity, notice.title) == ("warning", "The agent rewound the session")
+    assert changes == [EntryAdded(notice), SessionChanged("cursors")]
 
 
 def test_a_whole_fork_copies_the_timeline() -> None:
