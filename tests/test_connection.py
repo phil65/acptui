@@ -1,6 +1,6 @@
 """The protocol layer against real agent subprocesses: the demo agent and a v1 agent."""
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Never
 
 from aclientp.schema.v2 import BooleanSessionConfigOption, SelectSessionConfigOption, TextContent
 import pytest
@@ -163,6 +163,38 @@ async def test_missing_program(missing_spec: AgentSpec, workdir: Path) -> None:
     with pytest.raises(AgentError, match=r"(?s)Could not start Missing.*pip install it"):
         async with connection.open():
             pass
+
+
+async def test_agent_gets_the_filtered_environment(
+    monkeypatch: pytest.MonkeyPatch, workdir: Path
+) -> None:
+    from acptui.config import AgentSpec
+    from acptui.protocol import connection as connection_module
+
+    calls: list[dict[str, object]] = []
+
+    def spawn(*command: str, **kwargs: object) -> Never:
+        calls.append({"command": command, **kwargs})
+        raise OSError("not started")
+
+    monkeypatch.setattr(connection_module, "spawn_stdio_transport", spawn)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    spec = AgentSpec(id="a", name="A", command=("agent", "--acp"), env={"OWN": "1"}, use_login=True)
+
+    with pytest.raises(AgentError, match="Could not start A"):
+        async with AgentConnection(spec, RecordingEvents(), workdir).open():
+            pass
+
+    [call] = calls
+    assert call["command"] == ("agent", "--acp")
+    assert call["inherit_defaults"] is False
+    env = call["env"]
+    assert isinstance(env, dict)
+    assert env["OWN"] == "1"
+    assert "PATH" in env
+    assert "ANTHROPIC_API_KEY" not in env
+    assert "OPENAI_API_KEY" not in env
 
 
 async def test_unreachable_url(workdir: Path) -> None:

@@ -1558,7 +1558,7 @@ class SessionScreen(Screen[None]):
             self.notify("Terminal login needs a local agent", severity="error")
             return
         args = list(method.args) if is_set(method.args) else []
-        env = {**os.environ, **self.spec.resolved_env()}
+        env = self.spec.process_env()
         if is_set(method.env):
             env.update({variable.name: variable.value for variable in method.env})
         with self.app.suspend():

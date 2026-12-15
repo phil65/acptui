@@ -357,7 +357,11 @@ notes = "~/notes"
 name = "My agent"
 command = ["my-agent", "--acp"]    # or one string, split like a shell does
 env = { MY_FLAG = "1" }            # ${VAR} expands from the environment
+drop_env = ["HTTP_PROXY"]          # variables never passed to this agent
 options = { model = "fast" }
+
+[agents.claude]                    # no command / url: adjusts the built-in agent
+use_login = true                   # its own login: no API keys, endpoints, provider switches
 
 [agents.remote]
 url = "https://example.com/acp"    # http(s):// = Streamable HTTP, ws(s):// = WebSocket
@@ -376,3 +380,22 @@ name = "search"
 url = "https://example.com/mcp"
 headers = { "X-API-Key" = "${SEARCH_KEY}" }
 ```
+
+### The environment of local agents
+
+A local agent gets your environment plus its `env`, with aclientp's
+`agent_environment()` rules:
+
+- empty credential and login-token variables are never passed: an empty
+  `ANTHROPIC_API_KEY` would make Claude's agent try that empty key instead of your
+  subscription login;
+- `use_login = true` lets the agent use its own login (subscription, OAuth) with its
+  vendor: no API-key style variable (`*_API_KEY`, `*_AUTH_TOKEN`, ...), no provider
+  endpoint override (`ANTHROPIC_BASE_URL`, `OPENAI_API_BASE`) and no provider switch
+  (`CLAUDE_CODE_USE_BEDROCK`) is passed; login tokens (`CLAUDE_CODE_OAUTH_TOKEN`) are;
+- `drop_env = ["NAME", ...]` leaves out any variable.
+
+The rules apply to the agent's own `env` too, and to a terminal login the agent offers
+(its ACP `terminal` auth method). An `[agents.ID]` entry for a built-in agent without
+`command` and `url` adjusts it (its `env`, `options` and `headers` are merged) instead of
+replacing it.

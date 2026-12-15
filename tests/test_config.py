@@ -155,3 +155,62 @@ def test_config_command_with_quotes(tmp_path: Path) -> None:
     mine = load_settings(path).find_agent("mine")
     assert mine is not None
     assert mine.command == ("/opt/my agents/agent", "--name", "a b")
+
+
+def test_agent_environment_options(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(
+        """
+[agents.claude]
+use_login = true
+env = { EXTRA = "1" }
+
+[agents.mine]
+command = "my-agent"
+drop_env = ["HTTP_PROXY"]
+""",
+        encoding="utf-8",
+    )
+
+    settings = load_settings(path)
+
+    claude = settings.find_agent("claude")
+    builtin = next(spec for spec in BUILTIN_AGENTS if spec.id == "claude")
+    assert claude is not None
+    assert claude.use_login
+    assert claude.command == builtin.command  # adjusted, not replaced
+    assert claude.name == builtin.name
+    assert claude.install == builtin.install
+    assert claude.env == {"EXTRA": "1"}
+    mine = settings.find_agent("mine")
+    assert mine is not None
+    assert not mine.use_login
+    assert mine.drop_env == ("HTTP_PROXY",)
+
+
+def test_process_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name, value in {
+        "ANTHROPIC_API_KEY": "",
+        "OPENAI_API_KEY": "sk-test",
+        "ANTHROPIC_BASE_URL": "https://gateway.invalid",
+        "CLAUDE_CODE_OAUTH_TOKEN": "login",
+        "HTTP_PROXY": "http://proxy.invalid",
+        "ACPTUI_TEST_VALUE": "x",
+    }.items():
+        monkeypatch.setenv(name, value)
+    plain = AgentSpec(id="a", name="a", command=("a",), env={"OWN": "${ACPTUI_TEST_VALUE}"})
+    login = plain.model_copy(update={"use_login": True, "drop_env": ("HTTP_PROXY",)})
+
+    env = plain.process_env()
+    assert "ANTHROPIC_API_KEY" not in env  # empty credentials never pass
+    assert env["OPENAI_API_KEY"] == "sk-test"
+    assert env["ANTHROPIC_BASE_URL"] == "https://gateway.invalid"
+    assert env["HTTP_PROXY"] == "http://proxy.invalid"
+    assert env["OWN"] == "x"
+    assert "PATH" in env
+    env = login.process_env()
+    assert "OPENAI_API_KEY" not in env
+    assert "ANTHROPIC_BASE_URL" not in env
+    assert "HTTP_PROXY" not in env
+    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "login"
+    assert env["OWN"] == "x"
