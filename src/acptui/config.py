@@ -11,11 +11,22 @@ override built-in ones) in ``config.toml`` in the platform config directory::
     name = "My agent"
     command = ["my-agent", "--acp"]
     env = { MY_FLAG = "1" }
+    drop_env = ["HTTP_PROXY"]     # never passed to this agent
+
+    [agents.claude]               # no command / url: adjusts the built-in agent
+    use_login = true              # its own login, not API keys from the environment
 
     [agents.remote]
     name = "Remote agent"
     url = "https://example.com/acp"
     headers = { "X-API-Key" = "${MY_API_KEY}" }   # ${VAR} expands from the environment
+
+A local agent gets the user's environment plus its ``env``
+(:func:`aclientp.environment.agent_environment`): empty credential variables
+(``ANTHROPIC_API_KEY=``) are left out, so the agent falls back to its login. With
+``use_login = true`` no API key, provider endpoint (``ANTHROPIC_BASE_URL``) or provider
+switch (``CLAUDE_CODE_USE_BEDROCK``) is passed either; login tokens
+(``CLAUDE_CODE_OAUTH_TOKEN``) are. ``drop_env`` lists names that are never passed.
 """
 
 # Python 3.15+: the ACP models (most of ``acptui --help``'s import time) load when an MCP server is
@@ -32,6 +43,7 @@ import sys
 import tomllib
 from typing import Literal
 
+from aclientp.environment import agent_environment
 from aclientp.schema.v2 import EnvVariable, HttpHeader, McpServerHttp, McpServerStdio
 import platformdirs
 from pydantic import (
@@ -91,6 +103,13 @@ class AgentSpec(BaseModel):
     env: Mapping[str, str] = Field(default_factory=dict)
     """Extra environment variables for a local agent (``${VAR}`` is expanded)."""
 
+    use_login: bool = False
+    """Let a local agent use its own login (subscription, OAuth): pass it no API key,
+    provider endpoint or provider switch variable from the environment."""
+
+    drop_env: tuple[str, ...] = ()
+    """Environment variables never passed to a local agent."""
+
     headers: Mapping[str, str] = Field(default_factory=dict)
     """HTTP headers for a remote agent (``${VAR}`` is expanded)."""
 
@@ -143,6 +162,10 @@ class AgentSpec(BaseModel):
     def resolved_env(self) -> dict[str, str]:
         """The extra environment, with ``${VAR}`` references expanded."""
         return {key: expand_env(value) for key, value in self.env.items()}
+
+    def process_env(self) -> dict[str, str]:
+        """The complete environment of a local agent process (see the module docstring)."""
+        return agent_environment(self.resolved_env(), use_login=self.use_login, drop=self.drop_env)
 
     def resolved_headers(self) -> dict[str, str]:
         """The headers, with ``${VAR}`` references expanded."""
@@ -386,7 +409,12 @@ BUILTIN_AGENTS: tuple[AgentSpec, ...] = (
 
 
 class UserAgent(BaseModel):
-    """An agent entry of ``config.toml`` (the table key is its id)."""
+    """An agent entry of ``config.toml`` (the table key is its id).
+
+    An entry with the id of a built-in agent and without ``command`` and ``url`` adjusts
+    that agent (its ``env``, ``options`` and ``headers`` are merged, the other given
+    fields replace the built-in ones); with one of them it replaces the agent.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -394,6 +422,8 @@ class UserAgent(BaseModel):
     command: str | Sequence[str] | None = None
     url: str | None = None
     env: dict[str, str] = Field(default_factory=dict)
+    use_login: bool = False
+    drop_env: list[str] = Field(default_factory=list)
     headers: dict[str, str] = Field(default_factory=dict)
     description: str = ""
     options: dict[str, str | bool] = Field(default_factory=dict)
@@ -420,10 +450,35 @@ class UserAgent(BaseModel):
             command=command,
             url=self.url,
             env=self.env,
+            use_login=self.use_login,
+            drop_env=tuple(self.drop_env),
             headers=self.headers,
             description=self.description,
             options=self.options,
         )
+
+    @property
+    def adjusts(self) -> bool:
+        """Whether the entry adjusts an agent instead of defining one (no command, no url)."""
+        return self.command is None and self.url is None
+
+    def adjust(self, spec: AgentSpec) -> AgentSpec:
+        """The spec with this entry's fields applied (see the class docstring)."""
+        given = self.model_fields_set
+        update: dict[str, object] = {
+            "env": {**spec.env, **self.env},
+            "headers": {**spec.headers, **self.headers},
+            "options": {**spec.options, **self.options},
+        }
+        if self.name is not None:
+            update["name"] = self.name
+        if "description" in given:
+            update["description"] = self.description
+        if "use_login" in given:
+            update["use_login"] = self.use_login
+        if "drop_env" in given:
+            update["drop_env"] = tuple(self.drop_env)
+        return spec.model_copy(update=update)
 
 
 class McpServerConfig(BaseModel):
@@ -555,7 +610,8 @@ class Settings(BaseModel):
     or ``source`` (the fence as it is)."""
 
     agents: dict[str, UserAgent] = Field(default_factory=dict)
-    """User-defined agents; an id of a built-in agent replaces it."""
+    """User-defined agents; an id of a built-in agent replaces it (or adjusts it, without
+    ``command`` and ``url``)."""
 
     agent_options: dict[str, dict[str, str | bool]] = Field(default_factory=dict)
     """Initial session config options per agent id (also for built-in agents)."""
@@ -585,7 +641,11 @@ class Settings(BaseModel):
         """Built-in and user agents; user agents override built-in ones with the same id."""
         merged = {spec.id: spec for spec in BUILTIN_AGENTS}
         for agent_id, agent in self.agents.items():
-            merged[agent_id] = agent.to_spec(agent_id)
+            builtin = merged.get(agent_id)
+            if agent.adjusts and builtin is not None:
+                merged[agent_id] = agent.adjust(builtin)
+            else:
+                merged[agent_id] = agent.to_spec(agent_id)
         for agent_id, options in self.agent_options.items():
             if (spec := merged.get(agent_id)) is not None:
                 merged[agent_id] = spec.model_copy(update={"options": {**spec.options, **options}})

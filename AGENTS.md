@@ -12,8 +12,9 @@ there is no v1 code path. AGPL-3.0-or-later; a few UI pieces are adapted from to
 
 - `src/acptui/protocol/` – no Textual imports, testable alone.
   - `connection.py`: `AgentConnection` launches the agent (stdio subprocess via
-    aclientp `spawn_stdio_transport(on_stderr=)`, or `connect_remote_transport` for
-    http(s)/ws(s)), negotiates v2 in `initialize`, exposes every agent method as a
+    aclientp `spawn_stdio_transport(on_stderr=)` with `AgentSpec.process_env()` (aclientp
+    `agent_environment`: empty credentials, `use_login`, `drop_env`) and
+    `inherit_defaults=False`, or `connect_remote_transport` for http(s)/ws(s)), negotiates v2 in `initialize`, exposes every agent method as a
     typed call and capability property, and forwards everything the agent sends to
     the `AgentEvents` protocol. `SessionSetup` = MCP servers, system prompt,
     additional directories, initial config options (filtered by capabilities).

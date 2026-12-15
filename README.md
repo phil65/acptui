@@ -131,6 +131,9 @@ env = { MY_FLAG = "1" }
 url = "https://example.com/acp"
 headers = { Authorization = "Bearer ${MY_TOKEN}" }
 
+[agents.claude]                    # no command / url: adjusts the built-in agent
+use_login = true                   # its own login, no API keys from the environment
+
 [agent_options.claude]             # initial session config options
 model = "opus"
 
@@ -138,6 +141,12 @@ model = "opus"
 name = "docs"
 command = "docs-mcp"
 ```
+
+Local agents get your environment plus their `env`. Empty credential variables
+(`ANTHROPIC_API_KEY=`) are left out, so an agent falls back to its own login;
+`use_login = true` leaves out all API keys, provider endpoints (`ANTHROPIC_BASE_URL`)
+and provider switches (`CLAUDE_CODE_USE_BEDROCK`), and `drop_env = ["NAME", ...]`
+leaves out any variable.
 
 ## ACP v2 coverage
 

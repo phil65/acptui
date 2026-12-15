@@ -8,7 +8,6 @@ forwarded to :class:`AgentEvents` (the UI).
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import dataclass, field
 import json
-import os
 from typing import TYPE_CHECKING, Protocol, Self
 import uuid
 
@@ -303,11 +302,15 @@ class AgentConnection:
                 raise AgentError(msg) from exc
             return writer, reader
         program, *args = spec.command
-        env = {**os.environ, **spec.resolved_env()}
         try:
             reader, writer, process = await stack.enter_async_context(
                 spawn_stdio_transport(
-                    program, *args, env=env, cwd=self.cwd, on_stderr=self._events.stderr_line
+                    program,
+                    *args,
+                    env=spec.process_env(),
+                    inherit_defaults=False,
+                    cwd=self.cwd,
+                    on_stderr=self._events.stderr_line,
                 )
             )
         except OSError as exc:
