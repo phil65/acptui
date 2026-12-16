@@ -1,8 +1,8 @@
 # ACP v2 coverage
 
 acptui implements the client side of ACP v2 as defined by the draft schema
-`schema-v2.0.0-beta.7` (pinned and conformance-checked by
-[aclientp](https://github.com/phil65/aclientp) 0.19.0). This page maps every
+`schema-v2.0.0-beta.8` (pinned and conformance-checked by
+[aclientp](https://github.com/phil65/aclientp) 0.20.0). This page maps every
 client-facing item of the spec to the code that handles it and the test that covers
 it. Paths are relative to `src/acptui/`; tests are in `tests/`.
 
@@ -91,7 +91,7 @@ Abbreviations: `conn` = `protocol/connection.py` (`AgentConnection`), `state` =
 | `elicitation/complete` | Closes the URL dialog as accepted | SC `test_form_and_url_elicitation`; AS `test_url_dialog_closes_on_complete` |
 | `auth/status_update` | Account in the status line | SC `test_authentication`; AS `test_auth_required_then_login` |
 | `quota/status_update` (unstable): a full snapshot replacing the held one | `_ClientHandler` → `conn.quota`; status line: an exhausted pool, else the most-used meter (`quota.indicator`); unknown pool states count as unavailable | SC `test_quota_status_updates_and_quota_exceeded`; `test_quota.py` |
-| Quota pool `url` (unstable, schema `v2.0.0-beta.7`): the pool's usage page | `quota.pool_url` (web links only); a link in the quota view, opened on a click or `o` (`QuotaScreen.action_open_usage_page`); last line of a quota-exceeded notice | `test_quota.py` `test_only_web_links_are_usage_pages`, `test_quota_view_links_the_usage_pages`, `test_quota_error_detail`; AS `test_quota_indicator_view_and_quota_exceeded` |
+| Quota pool `url` (unstable, since schema `v2.0.0-beta.7`): the pool's usage page | `quota.pool_url` (web links only); a link in the quota view, opened on a click or `o` (`QuotaScreen.action_open_usage_page`); last line of a quota-exceeded notice | `test_quota.py` `test_only_web_links_are_usage_pages`, `test_quota_view_links_the_usage_pages`, `test_quota_error_detail`; AS `test_quota_indicator_view_and_quota_exceeded` |
 | `session/update` | `session.session_update` → `SessionState.apply` per session id (see below) | all |
 | `_` extension notifications | Logged in the agent log | SC `test_extensions_and_command_permission`; AS `test_media_plans_notices_compaction_suggestions` |
 | `_` extension requests | Answered `-32601` (aclientp default) | — |
@@ -104,7 +104,7 @@ Abbreviations: `conn` = `protocol/connection.py` (`AgentConnection`), `state` =
 | `agent_message_chunk`, `agent_message` | Streamed Markdown (`AgentMessageView`) | S `test_agent_chunks_stream_into_one_message`, `test_message_upsert_replaces_and_null_clears`; A `test_tour_renders_every_kind_of_block` |
 | `agent_thought_chunk`, `agent_thought` | Collapsible `ThoughtView` | S `test_thoughts_and_messages_with_the_same_id_are_separate`; A `test_tour_renders_every_kind_of_block` |
 | `state_update`: running, idle (all stop reasons, error, usage), requires_action, unknown, custom; `background`. The idle `usage` (removed upstream by #3129) is the turn's usage only when the turn had no `token_usage` | `state._state_update`, status line | S `test_turn_states_and_stop_reasons`, `test_idle_usage_is_the_turns_usage_without_token_usage`; SC `test_background_work_usage_and_cursors` |
-| `token_usage` (unstable, upstream #3129, not in a schema release yet): one model call's tokens; added up per turn, ignored between turns | `state.add_usage`, `last_turn_usage`: `turn … tok` in the status line, details in its tooltip (`status.token_details`) | S `test_a_turns_token_usage_updates_are_its_usage`, `test_add_usage_sums_the_counts_either_side_reports`; AS `test_status_line_tooltip_has_the_token_counts` |
+| `token_usage` (unstable, upstream #3129, since schema `v2.0.0-beta.8`): one model call's tokens; added up per turn, ignored between turns | `state.add_usage`, `last_turn_usage`: `turn … tok` in the status line, details in its tooltip (`status.token_details`) | S `test_a_turns_token_usage_updates_are_its_usage`, `test_add_usage_sums_the_counts_either_side_reports`; AS `test_status_line_tooltip_has_the_token_counts` |
 | `tool_call_update` (patch semantics: name, title, kind, status incl. paused, content, locations, raw input/output, capabilities) | `ToolCallEntry.apply`, `ToolCallView` | S `test_tool_call_patch_semantics`; AS `test_media_plans_notices_compaction_suggestions` |
 | `tool_call_content_chunk` | `state._tool_call_chunk` | S `test_tool_call_content_chunks_append` |
 | Tool call content: `content` (every block kind), `diff`, `terminal`, `session`, unknown | `ToolCallView._content_widget` | SC `test_every_content_block_kind`; A `test_tour_renders_every_kind_of_block` |
@@ -120,7 +120,7 @@ Abbreviations: `conn` = `protocol/connection.py` (`AgentConnection`), `state` =
 | `replay_complete` | `state.replaying` | S `test_replayed_user_messages_are_new_entries` |
 | `prompt_suggestions_update` | Prompt placeholder, `tab` | SC `test_compaction_suggestions_plans_notices`; AS `test_media_plans_notices_compaction_suggestions` |
 | `cursor_update` (all anchor kinds, fork and rewind capability) | `state._cursor_update`, `ForkScreen`, `RewindScreen` | SC `test_background_work_usage_and_cursors`; AS `test_fork_rename_and_session_list` |
-| `session_rewound` (unstable, schema `v2.0.0-beta.7`; acptui advertises `session.rewind`): the entries after the cursor are removed with their tool calls' terminals, the cursor named and the cursors on removed entries are dropped; plans, subagents, title, options and usage stay. A cursor that cannot be placed: a warning notice | `state._rewound` → `EntriesRemoved`, `ConversationView._remove_entries` | S `test_a_rewind_removes_what_comes_after_the_cursor`, `test_a_rewind_removes_tool_calls_with_their_terminals_but_not_plans`, `test_a_rewind_to_an_unknown_place_says_so`; SC `test_session_rewind` |
+| `session_rewound` (unstable, since schema `v2.0.0-beta.7`; acptui advertises `session.rewind`): the entries after the cursor are removed with their tool calls' terminals, the cursor named and the cursors on removed entries are dropped; plans, subagents, title, options and usage stay. A cursor that cannot be placed: a warning notice | `state._rewound` → `EntriesRemoved`, `ConversationView._remove_entries` | S `test_a_rewind_removes_what_comes_after_the_cursor`, `test_a_rewind_removes_tool_calls_with_their_terminals_but_not_plans`, `test_a_rewind_to_an_unknown_place_says_so`; SC `test_session_rewind` |
 | `subagent_update` (title, description, capabilities, state, cwd, directories) and the child session's own updates | `SubagentView`, `SubagentScreen` | SC `test_subagent_sessions_and_session_messages`; AS `test_subagent_view_and_screen` |
 | `session_message`, `session_message_chunk` | `SessionMessageView` | same |
 | Custom / future update kinds | Ignored | S `test_unknown_updates_are_ignored`; SC `test_extensions_and_command_permission` |
