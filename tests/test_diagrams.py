@@ -1,6 +1,6 @@
 """Mermaid fences drawn as diagrams: closure, mode resolution, drawing, the fence widget."""
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from PIL import Image
 import pytest
@@ -150,6 +150,39 @@ def test_text_drawing_says_why_it_failed() -> None:
     )
     assert draw_text("sankey-beta\na,b,1") == "termaid does not draw sankey diagrams."
     assert draw_text("") == "nothing to draw"
+
+
+def test_text_drawings_do_not_overlap(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A message with two diagrams, drawn for the first time, draws one after the other.
+
+    Two threads that import termaid's parsers at once can lose one import to a
+    ``_DeadlockError``.
+    """
+    import threading
+    import time
+
+    import termaid
+
+    real = termaid.render_styled
+    running = most = 0
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        nonlocal running, most
+        running += 1
+        most = max(most, running)
+        time.sleep(0.05)
+        try:
+            return real(*args, **kwargs)
+        finally:
+            running -= 1
+
+    monkeypatch.setattr(termaid, "render_styled", slow)
+    threads = [threading.Thread(target=draw_text, args=(SEQUENCE,)) for _ in range(3)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert most == 1
 
 
 def test_drawings_are_cached() -> None:
