@@ -222,6 +222,13 @@ def _plain(document: StyledDocument) -> str:
     return "\n".join("".join(chunk["text"] for chunk in line) for line in document["lines"])
 
 
+_text_lock = threading.Lock()
+"""One text drawing at a time. termaid imports its parsers on first use: two threads
+doing that at once (a message with two diagrams) can make Python give up one of the
+imports with a ``_DeadlockError``, which would be shown, and cached, as the diagram's
+error. Nothing is lost: the drawing is pure Python, so threads don't speed it up."""
+
+
 def draw_text(source: str, width: int = 0) -> Content | str:
     """``source`` drawn with box characters, or why it cannot be drawn.
 
@@ -229,26 +236,27 @@ def draw_text(source: str, width: int = 0) -> Content | str:
     between and inside the boxes, then labels wrapped at word boundaries. What still
     does not fit is left wider (the fence scrolls).
     """
-    import termaid
-    from termaid.utils import fit_to_width
+    with _text_lock:
+        import termaid
+        from termaid.utils import fit_to_width
 
-    def render(
-        *, gap: int = 4, padding_x: int = 4, max_label_width: int | None = None
-    ) -> StyledDocument:
-        return termaid.render_styled(
-            source, gap=gap, padding_x=padding_x, max_label_width=max_label_width
-        )
+        def render(
+            *, gap: int = 4, padding_x: int = 4, max_label_width: int | None = None
+        ) -> StyledDocument:
+            return termaid.render_styled(
+                source, gap=gap, padding_x=padding_x, max_label_width=max_label_width
+            )
 
-    try:
-        document = render()
-        if width > 0:
-            fit: Callable[..., StyledDocument] = fit_to_width
-            document = fit(render, document, width, plain=_plain)
-    except Exception as exc:  # noqa: BLE001 - a bad diagram must not break the view
-        return f"{type(exc).__name__}: {exc}".strip(": ")
-    if not document["lines"]:
-        return termaid.type_problem(source) or "nothing to draw"
-    return styled_content(document)
+        try:
+            document = render()
+            if width > 0:
+                fit: Callable[..., StyledDocument] = fit_to_width
+                document = fit(render, document, width, plain=_plain)
+        except Exception as exc:  # noqa: BLE001 - a bad diagram must not break the view
+            return f"{type(exc).__name__}: {exc}".strip(": ")
+        if not document["lines"]:
+            return termaid.type_problem(source) or "nothing to draw"
+        return styled_content(document)
 
 
 # --- Images (merman + novasvg) ------------------------------------------------------
