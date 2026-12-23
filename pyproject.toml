@@ -65,7 +65,7 @@ acptui = "acptui.cli:main"
 t3tui = "acptui.t3.cli:main"
 
 [project.optional-dependencies]
-diagrams = ["merman>=0.12.5", "novasvg>=0.11.6"]  # Mermaid diagrams as images
+diagrams = ["merman>=0.12.5", "novasvg>=0.12.0"]  # Mermaid diagrams as images
 notify = ["desktop-notifier>=6.3.0"]  # native desktop notifications (D-Bus, macOS, WinRT)
 t3 = ["pyt3client[native]>=0.8.1"]  # T3 Code Telegram-like TUI client
 
@@ -89,8 +89,6 @@ docs = [
   # Only add below (Copier)
 ]
 lint = [
-  # Pinned on purpose: CI, pre-commit and editors all run exactly these versions.
-  # Bump them here (template) and roll out via `copier update`.
   "ruff",
   "ty",
   # Only add below (Copier)

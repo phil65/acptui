@@ -289,17 +289,15 @@ def draw_image(source: str, *, dark: bool) -> DiagramImage | str:
         message = exc.message if isinstance(exc, merman.MermanError.Binding) else str(exc)
         return message.splitlines()[0] if message else type(exc).__name__
     try:
-        document = novasvg.Document.load_from_data(svg)
+        document = novasvg.Document.load_data(svg)
         width, height = document.width, document.height
         if width <= 0 or height <= 0:
             return "the diagram is empty"
         scale = min(2.0, MAX_PIXELS / width)
-        bitmap = document.render_to_bitmap(
-            max(1, round(width * scale)), max(1, round(height * scale)), 0
+        pixels = document.render_to_image(
+            max(1, round(width * scale)), max(1, round(height * scale))
         )
-        if bitmap.is_null():
-            return "cannot rasterize the diagram"
-        image = Image.frombytes("RGBA", (bitmap.width, bitmap.height), bitmap.tobytes())
+        image = Image.frombytes("RGBA", (pixels.width, pixels.height), pixels.tobytes())
     except Exception as exc:  # noqa: BLE001 - a bad SVG must not break the view
         return f"cannot rasterize the diagram: {exc}"
     return DiagramImage(image, width, height)
