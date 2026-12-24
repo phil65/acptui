@@ -5,7 +5,7 @@ so ``cd``, ``export`` and an activated virtualenv carry over from one command to
 next. Its prompt and echo are switched off; before each prompt the shell itself prints
 a marker with the exit code and working directory (``PROMPT_COMMAND`` / ``precmd``), so
 commands may span lines, contain comments or read from stdin; several lines are typed as
-one command (:func:`one_command`). Elsewhere (Windows, or
+one command (:func:`one_command`), long ones are read from a file. Elsewhere (Windows, or
 neither bash nor zsh installed) each command runs as its own process in the directory
 the previous ``cd``-free commands left off: nothing carries over.
 
@@ -23,9 +23,11 @@ from dataclasses import dataclass, field
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import signal
 import sys
+import tempfile
 
 
 INIT_TIMEOUT = 10.0
@@ -62,7 +64,11 @@ _SGR = re.compile(r"\x1b\[[0-9;]*m")
 _NOT_QUOTABLE = re.compile(r"[\x01-\x09\x0b-\x1f\x7f'\\!]")
 
 MAX_LINE = 1000
-"""Characters of one line typed into the shell: a terminal takes at most 4095 bytes."""
+"""Bytes of a command typed into the shell; longer ones are read from a file.
+
+A terminal holds 4095 bytes on Linux but 1024 on macOS, where the kernel garbles input beyond
+that when the shell switches between reading and running: the shell may then wait forever.
+"""
 
 SHELL_ENV = {
     "TERM": "xterm-256color",
@@ -139,19 +145,21 @@ def plain_text(data: bytes) -> str:
     return "\n".join(lines).strip("\n")
 
 
+def _normalized(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n").replace("\0", "").strip("\n")
+
+
 def one_command(text: str) -> str:
     r"""``text`` as one command for bash / zsh: several lines become one ``eval $'...'``.
 
     The shell reports once per command, so lines run on their own would report too early.
-    A single line stays as it is (history, ``!!``) unless it is too long for a terminal.
+    A single line stays as it is (history, ``!!``).
     """
-    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\0", "").strip("\n")
-    if "\n" not in text and len(text) <= MAX_LINE:
+    text = _normalized(text)
+    if "\n" not in text:
         return text
-    step = MAX_LINE // 4  # an escaped character takes four
-    parts = (text[index : index + step] for index in range(0, len(text), step))
-    quoted = [_NOT_QUOTABLE.sub(lambda match: f"\\{ord(match[0]):03o}", part) for part in parts]
-    return "eval " + "\\\n".join(f"$'{part}'" for part in quoted)
+    quoted = _NOT_QUOTABLE.sub(lambda match: f"\\{ord(match[0]):03o}", text)
+    return f"eval $'{quoted}'"
 
 
 OutputCallback = Callable[[ShellCommand], None]
@@ -233,6 +241,8 @@ class PtyShell(Shell):
         self._ready: asyncio.Event | None = None
         self._exit_task: asyncio.Task[None] | None = None
         self._interrupted = False
+        self._script: Path | None = None
+        """The file with the running command, if it was too long to type."""
 
     @property
     def running(self) -> bool:
@@ -284,11 +294,36 @@ class PtyShell(Shell):
             raise RuntimeError(msg)
         if not self.running:
             await self.start()
+        line = one_command(command)
+        if len(line.encode()) > MAX_LINE:
+            try:
+                line = self._write_script(command)
+            except OSError:
+                self.close()
+                raise
         entry = ShellCommand(command, self.cwd)
         self.current = entry
         self._interrupted = False
-        self._write(one_command(command) + "\n")
+        self._write(line + "\n")
         return entry
+
+    def _write_script(self, command: str) -> str:
+        """Put a long command into a private file; returns the line that runs it."""
+        fd, name = tempfile.mkstemp(prefix="acptui-")
+        self._script = Path(name)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as file:
+            file.write(_normalized(command) + "\n")
+        return f" . {shlex.quote(name)}"  # the space: not for the history, if so configured
+
+    def _remove_script(self) -> None:
+        if self._script is not None:
+            with contextlib.suppress(OSError):
+                self._script.unlink()
+        self._script = None
+
+    def _finish(self, command: ShellCommand, exit_code: int) -> None:
+        self._remove_script()
+        super()._finish(command, exit_code)
 
     async def send_input(self, text: str) -> None:
         self._write(text.rstrip("\n") + "\n")
@@ -397,6 +432,7 @@ class PtyShell(Shell):
         self._master = None
         self._buffer.clear()
         self._unsent.clear()
+        self._remove_script()
 
     def close(self) -> None:
         process = self._process

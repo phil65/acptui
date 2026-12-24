@@ -1,5 +1,6 @@
 import asyncio
 import sys
+import tempfile
 from typing import TYPE_CHECKING
 
 from aclientp.schema.v2 import EmbeddedResource, TextContent, TextResourceContents
@@ -37,10 +38,25 @@ needs_pty = pytest.mark.skipif(POSIX_SHELL is None, reason="needs bash or zsh (P
 async def finished(shell: Shell, command: str, timeout: float = 15) -> ShellCommand:
     """Run a command and wait until it is done."""
     entry = await shell.run(command)
-    async with asyncio.timeout(timeout):
-        while not entry.done:
-            await asyncio.sleep(0.02)
+    await until_done(shell, entry, timeout)
     return entry
+
+
+async def until_done(shell: Shell, entry: ShellCommand, timeout: float = 15) -> None:
+    try:
+        async with asyncio.timeout(timeout):
+            while not entry.done:
+                await asyncio.sleep(0.02)
+    except TimeoutError:
+        details = f"{len(shell._unsent)} bytes unsent, " if isinstance(shell, PtyShell) else ""
+        details += f"{len(entry.output)} received, the last {bytes(entry.output[-200:])!r}"
+        pytest.fail(f"{POSIX_SHELL}: {entry.command[:60]!r} did not finish; {details}")
+
+
+async def until_output(entry: ShellCommand, expected: bytes) -> None:
+    async with asyncio.timeout(15):
+        while expected not in entry.output:
+            await asyncio.sleep(0.02)
 
 
 def test_clean_output_keeps_colors_only() -> None:
@@ -197,8 +213,6 @@ async def test_shell_output_can_be_dropped(demo_spec: AgentSpec, workdir: Path) 
 def test_several_lines_are_one_command() -> None:
     assert one_command("echo 'it!' \\\n") == "echo 'it!' \\"  # one line: as typed
     assert one_command("echo 'a'\r\n\tls") == "eval $'echo \\047a\\047\n\\011ls'"
-    long = one_command("echo " + "'" * 5000)
-    assert max(len(line) for line in long.splitlines()) < 4096
 
 
 @needs_pty
@@ -242,21 +256,60 @@ async def test_lines_share_the_state_of_the_shell(tmp_path: Path) -> None:
 
 
 @needs_pty
-async def test_long_input_arrives_completely(tmp_path: Path) -> None:
+async def test_long_command_is_read_from_a_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Typed input is safe up to 1024 bytes: beyond that macOS garbles it
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(scripts))
     assert POSIX_SHELL is not None
     shell = PtyShell(POSIX_SHELL, tmp_path, None)
+    typed: list[bytes] = []
+    write = shell._write
+
+    def record(data: str | bytes) -> None:
+        typed.append(data.encode() if isinstance(data, str) else data)
+        write(data)
+
+    monkeypatch.setattr(shell, "_write", record)
     try:
         names = " ".join(f"build/module_{index:05d}.txt" for index in range(3000))
         entry = await finished(shell, f"printf '%s\\n' {names} | tail -n 1")
         assert plain_text(bytes(entry.output)) == "build/module_02999.txt"
 
-        entry = await shell.run("cat > typed.txt; echo done")
+        text = "ä'!\\" * 300  # fewer characters than bytes
+        entry = await finished(
+            shell, f"cat <<'EOF'\n{text}\nEOF\nACPTUI_TEST=5; cd scripts; (exit 3)"
+        )
+        assert plain_text(bytes(entry.output)) == text
+        assert entry.exit_code == 3
+        assert shell.cwd == str(scripts)
+        entry = await finished(shell, "echo $? $ACPTUI_TEST")
+        assert plain_text(bytes(entry.output)) == "3 5"
+
+        entry = await shell.run(f": {names}; ls -l; read answer; echo $answer")
+        await until_output(entry, b"acptui-")
+        (script,) = scripts.iterdir()
+        assert script.stat().st_mode & 0o777 == 0o600
+        shell.close()  # while it runs
+        assert not list(scripts.iterdir())
+        assert max(len(data) for data in typed) <= 1024
+    finally:
+        shell.close()
+
+
+@needs_pty
+async def test_long_input_arrives_completely(tmp_path: Path) -> None:
+    assert POSIX_SHELL is not None
+    shell = PtyShell(POSIX_SHELL, tmp_path, None)
+    try:
+        entry = await shell.run("echo ready; cat > typed.txt; echo done")
+        await until_output(entry, b"ready")
         lines = [f"line {index}" for index in range(5000)]
         await shell.send_input("\n".join(lines))
         await shell.send_input("\x04")  # end of file
-        async with asyncio.timeout(15):
-            while not entry.done:
-                await asyncio.sleep(0.02)
+        await until_done(shell, entry)
         assert (tmp_path / "typed.txt").read_text(encoding="utf-8").split("\n")[:5000] == lines
     finally:
         shell.close()
