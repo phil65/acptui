@@ -72,7 +72,11 @@ def find_mentions(text: str) -> list[str]:
 def resolve_mention(cwd: Path, mention: str) -> Path | None:
     """The file a mention refers to, if it exists inside ``cwd``."""
     root = cwd.resolve()
-    path = (root / Path(mention).expanduser()).resolve()
+    try:
+        relative = Path(mention).expanduser()
+    except RuntimeError:  # "~name" without such a user: a file may still be called that
+        relative = Path(mention)
+    path = (root / relative).resolve()
     if not path.is_relative_to(root) or not path.exists():
         return None
     return path

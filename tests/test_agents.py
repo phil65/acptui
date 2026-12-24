@@ -2,13 +2,14 @@
 
 from typing import TYPE_CHECKING
 
-from textual.widgets import OptionList
+from textual.widgets import Input, OptionList
 
 from acptui.cli import main
 from acptui.config import BUILTIN_AGENTS, AgentSpec, Settings
 from acptui.ui.app import AcpTui
 from acptui.ui.screens import agent as agent_module
 from acptui.ui.screens.agent import AgentDetailsScreen
+from acptui.ui.screens.dialogs import TextInputScreen
 from acptui.ui.screens.picker import AgentPicker
 from tests.test_app import SIZE, until
 
@@ -137,3 +138,17 @@ async def test_test_v2_in_the_details_is_remembered(v1_spec: AgentSpec, workdir:
         picker = again.screen
         assert isinstance(picker, AgentPicker)
         assert next(spec for spec in picker.agents if spec.id == "old").acp_v2 is False
+
+
+async def test_directory_of_an_unknown_user(workdir: Path) -> None:
+    app = AcpTui(Settings(), workdir)
+    async with app.run_test(size=SIZE) as pilot:
+        picker = app.screen
+        assert isinstance(picker, AgentPicker)
+        picker.action_directory()
+        await until(pilot, lambda: isinstance(app.screen, TextInputScreen))
+        app.screen.query_one(Input).value = "~no-such-user"
+        await pilot.press("enter")
+        await until(pilot, lambda: app.screen is picker)
+        assert "~no-such-user" in next(iter(app._notifications)).message
+        assert picker.cwd == str(workdir)

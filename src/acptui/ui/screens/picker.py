@@ -4,6 +4,7 @@ Pinned agents (``pinned_agents`` in the config; ``p`` here or in the details) co
 numbered: ``1``-``9`` start one at once (after toad's launcher, "show in launcher").
 """
 
+import contextlib
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
@@ -315,7 +316,9 @@ class AgentPicker(Screen[None]):
         def chosen(value: str | None) -> None:
             if not value:
                 return
-            path = Path(value).expanduser()
+            path = Path(value)
+            with contextlib.suppress(RuntimeError):  # "~name" without such a user
+                path = path.expanduser()
             path = path if path.is_absolute() else Path(self.cwd) / path
             if not path.is_dir():
                 self.notify(f"Not a directory: {path}", severity="error")
