@@ -9,7 +9,15 @@ from acptui.config import Settings
 from acptui.protocol.content import describe_block
 from acptui.protocol.prompt import PromptOptions, shell_block
 from acptui.protocol.state import MessageEntry
-from acptui.shell import ProcessShell, PtyShell, ShellCommand, clean_output, pick_shell, plain_text
+from acptui.shell import (
+    ProcessShell,
+    PtyShell,
+    ShellCommand,
+    clean_output,
+    one_command,
+    pick_shell,
+    plain_text,
+)
 from acptui.ui.app import AcpTui
 from acptui.ui.widgets.terminal import ShellView
 from tests.test_app import SIZE, connected, send, stop_reason, until
@@ -184,3 +192,71 @@ async def test_shell_output_can_be_dropped(demo_spec: AgentSpec, workdir: Path) 
         assert not screen.shell_context
         await pilot.press("backspace")  # on an empty prompt: back to the agent
         assert not screen.prompt.shell_mode
+
+
+def test_several_lines_are_one_command() -> None:
+    assert one_command("echo 'it!' \\\n") == "echo 'it!' \\"  # one line: as typed
+    assert one_command("echo 'a'\r\n\tls") == "eval $'echo \\047a\\047\n\\011ls'"
+    long = one_command("echo " + "'" * 5000)
+    assert max(len(line) for line in long.splitlines()) < 4096
+
+
+@needs_pty
+@pytest.mark.parametrize(
+    ("command", "output", "exit_code"),
+    [
+        ("echo one\necho two\nsleep 0.1; echo three; (exit 3)", "one\ntwo\nthree", 3),
+        ("# a comment\n\necho after", "after", 0),
+        ('cat <<EOF\n\tit\'s \\\\ "x"!\nEOF', '\tit\'s \\ "x"!', 0),
+        ("for i in 1 2; do\n  echo $i\ndone", "1\n2", 0),
+    ],
+)
+async def test_input_of_several_lines_is_one_entry(
+    command: str, output: str, exit_code: int, tmp_path: Path
+) -> None:
+    assert POSIX_SHELL is not None
+    shell = PtyShell(POSIX_SHELL, tmp_path, None)
+    try:
+        entry = await finished(shell, command)
+        assert plain_text(bytes(entry.output)) == output
+        assert entry.exit_code == exit_code
+        following = await finished(shell, "echo next")
+        assert plain_text(bytes(following.output)) == "next"
+        assert following.exit_code == 0
+    finally:
+        shell.close()
+
+
+@needs_pty
+async def test_lines_share_the_state_of_the_shell(tmp_path: Path) -> None:
+    (tmp_path / "sub").mkdir()
+    assert POSIX_SHELL is not None
+    shell = PtyShell(POSIX_SHELL, tmp_path, None)
+    try:
+        await finished(shell, "ACPTUI_TEST=5\ncd sub")
+        assert shell.cwd == str(tmp_path / "sub")
+        entry = await finished(shell, "echo $ACPTUI_TEST")
+        assert plain_text(bytes(entry.output)) == "5"
+    finally:
+        shell.close()
+
+
+@needs_pty
+async def test_long_input_arrives_completely(tmp_path: Path) -> None:
+    assert POSIX_SHELL is not None
+    shell = PtyShell(POSIX_SHELL, tmp_path, None)
+    try:
+        names = " ".join(f"build/module_{index:05d}.txt" for index in range(3000))
+        entry = await finished(shell, f"printf '%s\\n' {names} | tail -n 1")
+        assert plain_text(bytes(entry.output)) == "build/module_02999.txt"
+
+        entry = await shell.run("cat > typed.txt; echo done")
+        lines = [f"line {index}" for index in range(5000)]
+        await shell.send_input("\n".join(lines))
+        await shell.send_input("\x04")  # end of file
+        async with asyncio.timeout(15):
+            while not entry.done:
+                await asyncio.sleep(0.02)
+        assert (tmp_path / "typed.txt").read_text(encoding="utf-8").split("\n")[:5000] == lines
+    finally:
+        shell.close()

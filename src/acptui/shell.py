@@ -4,7 +4,8 @@ On POSIX one interactive bash or zsh runs in a pseudo-terminal for the whole ses
 so ``cd``, ``export`` and an activated virtualenv carry over from one command to the
 next. Its prompt and echo are switched off; before each prompt the shell itself prints
 a marker with the exit code and working directory (``PROMPT_COMMAND`` / ``precmd``), so
-commands may span lines, contain comments or read from stdin. Elsewhere (Windows, or
+commands may span lines, contain comments or read from stdin; several lines are typed as
+one command (:func:`one_command`). Elsewhere (Windows, or
 neither bash nor zsh installed) each command runs as its own process in the directory
 the previous ``cd``-free commands left off: nothing carries over.
 
@@ -56,6 +57,12 @@ _OSC = re.compile(rb"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 _CSI = re.compile(rb"\x1b\[([0-?]*)[ -/]*([@-~])")
 _OTHER_ESC = re.compile(rb"\x1b[=>78]|\x1b[()][0-9A-Za-z]")
 _SGR = re.compile(r"\x1b\[[0-9;]*m")
+
+# In $'...' (bash, zsh): the quote itself, "!" (history) and what a terminal would act on.
+_NOT_QUOTABLE = re.compile(r"[\x01-\x09\x0b-\x1f\x7f'\\!]")
+
+MAX_LINE = 1000
+"""Characters of one line typed into the shell: a terminal takes at most 4095 bytes."""
 
 SHELL_ENV = {
     "TERM": "xterm-256color",
@@ -132,6 +139,21 @@ def plain_text(data: bytes) -> str:
     return "\n".join(lines).strip("\n")
 
 
+def one_command(text: str) -> str:
+    r"""``text`` as one command for bash / zsh: several lines become one ``eval $'...'``.
+
+    The shell reports once per command, so lines run on their own would report too early.
+    A single line stays as it is (history, ``!!``) unless it is too long for a terminal.
+    """
+    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\0", "").strip("\n")
+    if "\n" not in text and len(text) <= MAX_LINE:
+        return text
+    step = MAX_LINE // 4  # an escaped character takes four
+    parts = (text[index : index + step] for index in range(0, len(text), step))
+    quoted = [_NOT_QUOTABLE.sub(lambda match: f"\\{ord(match[0]):03o}", part) for part in parts]
+    return "eval " + "\\\n".join(f"$'{part}'" for part in quoted)
+
+
 OutputCallback = Callable[[ShellCommand], None]
 
 
@@ -206,6 +228,8 @@ class PtyShell(Shell):
         self._master: int | None = None
         self._process: asyncio.subprocess.Process | None = None
         self._buffer = bytearray()
+        self._unsent = bytearray()
+        """Input the terminal has no room for yet."""
         self._ready: asyncio.Event | None = None
         self._exit_task: asyncio.Task[None] | None = None
         self._interrupted = False
@@ -263,7 +287,7 @@ class PtyShell(Shell):
         entry = ShellCommand(command, self.cwd)
         self.current = entry
         self._interrupted = False
-        self._write(command.rstrip("\n") + "\n")
+        self._write(one_command(command) + "\n")
         return entry
 
     async def send_input(self, text: str) -> None:
@@ -281,13 +305,28 @@ class PtyShell(Shell):
             self._finish(command, -1)
             return
         self._interrupted = True
+        self._unsent.clear()
         self._write(b"\x03")
 
     def _write(self, data: str | bytes) -> None:
         if self._master is None:
             return
-        with contextlib.suppress(OSError):
-            os.write(self._master, data.encode() if isinstance(data, str) else data)
+        self._unsent.extend(data.encode() if isinstance(data, str) else data)
+        self._send()
+
+    def _send(self) -> None:
+        """Write what the terminal takes now, the rest as soon as it has room."""
+        if self._master is None:
+            return
+        try:
+            while self._unsent:
+                del self._unsent[: os.write(self._master, self._unsent)]
+        except BlockingIOError:
+            asyncio.get_running_loop().add_writer(self._master, self._send)
+            return
+        except OSError:  # the shell is gone: _on_readable notices, too
+            self._unsent.clear()
+        asyncio.get_running_loop().remove_writer(self._master)
 
     def _on_readable(self) -> None:
         if self._master is None:
@@ -352,10 +391,12 @@ class PtyShell(Shell):
         if self._master is not None:
             with contextlib.suppress(Exception):
                 asyncio.get_running_loop().remove_reader(self._master)
+                asyncio.get_running_loop().remove_writer(self._master)
             with contextlib.suppress(OSError):
                 os.close(self._master)
         self._master = None
         self._buffer.clear()
+        self._unsent.clear()
 
     def close(self) -> None:
         process = self._process
