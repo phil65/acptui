@@ -150,5 +150,6 @@ async def test_directory_of_an_unknown_user(workdir: Path) -> None:
         app.screen.query_one(Input).value = "~no-such-user"
         await pilot.press("enter")
         await until(pilot, lambda: app.screen is picker)
-        assert "~no-such-user" in next(iter(app._notifications)).message
+        # no "~" on Windows, which expands it for any name
+        assert "no-such-user" in next(iter(app._notifications)).message
         assert picker.cwd == str(workdir)
