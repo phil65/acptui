@@ -2,20 +2,26 @@
 
 from typing import TYPE_CHECKING
 
+from aclientp import RequestError
+import pytest
+
 from acptui.config import Settings
 from acptui.recent import RecentSession, RecentSessions
 from acptui.ui.app import AcpTui
 from acptui.ui.screens.dialogs import RecentSessionsScreen, time_ago
 from acptui.ui.screens.picker import AgentPicker
-from tests.test_app import SIZE, connected, send, stop_reason, until
+from acptui.ui.screens.session import ErrorPanel
+from acptui.ui.widgets.blocks import AgentMessageView, UserMessageView
+from tests.test_app import SIZE, connected, send, session, stop_reason, until
 
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    import pytest
+    from aclientp.schema.v2 import ResumeSessionResponse
 
     from acptui.config import AgentSpec
+    from acptui.ui.screens.session import SessionScreen
 
 
 def test_time_ago() -> None:
@@ -82,3 +88,56 @@ async def test_resume_a_recent_session_from_the_picker(demo_spec: AgentSpec, wor
     async with off.run_test(size=SIZE) as pilot:
         await connected(pilot, off)
         assert next(iter(off.tabs.values())).recent is None
+
+
+def panels(screen: SessionScreen) -> str:
+    return "\n".join(str(panel.render()) for panel in screen.query(ErrorPanel))
+
+
+async def test_a_failed_resume_keeps_the_session(demo_spec: AgentSpec, workdir: Path) -> None:
+    app = AcpTui(Settings(), workdir, demo_spec)
+    async with app.run_test(size=SIZE) as pilot:
+        screen = await connected(pilot, app)
+        await send(pilot, "/echo one")
+        await until(pilot, lambda: stop_reason(screen) == "end_turn")
+        await until(pilot, lambda: len(screen.query(AgentMessageView)) == 1)
+        state = screen.state
+        assert state is not None
+        for session_id in ("gone", state.session_id):  # the open session, too
+            connection = screen._connection()
+
+            async def fail(*_: object, **__: object) -> ResumeSessionResponse:
+                await pilot.pause()  # the empty session is shown
+                raise RequestError(-32603, f"no session {session_id}")  # noqa: B023
+
+            with pytest.MonkeyPatch.context() as patch:
+                patch.setattr(connection, "resume_session", fail)
+                await screen._resume(session_id)
+            assert screen.state is state
+            assert screen.sessions == {state.session_id: state}
+            assert screen.status.state is state
+            await until(pilot, lambda: f"no session {session_id}" in panels(screen))  # noqa: B023
+            await until(pilot, lambda: len(screen.query(AgentMessageView)) == 1)
+            assert isinstance(screen.conversation.children[-1], ErrorPanel)
+            assert "/echo one" in str(screen.query_one(UserMessageView).render())
+
+        await send(pilot, "/echo two")  # to the session shown
+        await until(pilot, lambda: len(screen.query(AgentMessageView)) == 2)
+        assert len(screen.query(UserMessageView)) == 2
+        assert [s.session_id for s in RecentSessions().load()] == [state.session_id]
+
+
+async def test_a_failed_resume_at_the_start_leaves_no_session(
+    demo_spec: AgentSpec, workdir: Path
+) -> None:
+    app = AcpTui(Settings(), workdir, demo_spec, resume_id="gone")
+    async with app.run_test(size=SIZE) as pilot:
+        screen = session(app)
+        await until(pilot, lambda: "Could not resume the session" in panels(screen))
+        assert screen.state is None
+        assert not screen.sessions
+        assert not RecentSessions().load()
+        await pilot.press("ctrl+n")
+        await until(pilot, lambda: screen.state is not None)
+        await send(pilot, "/echo hello")
+        await until(pilot, lambda: stop_reason(screen) == "end_turn")

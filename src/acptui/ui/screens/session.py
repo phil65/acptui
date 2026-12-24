@@ -643,8 +643,17 @@ class SessionScreen(Screen[None]):
             self.prompt.commands = [*state.commands, *CLIENT_COMMANDS]
         self.status.refresh_status()
         self._update_pending()
-        self.remember(state)
+        if not replaying:  # else once it is resumed
+            self.remember(state)
         return state
+
+    def _show_no_session(self) -> None:
+        self.state = None
+        self.status.state = None
+        self.conversation.show(None)
+        self.sidebar.plans.show(None)
+        self.status.refresh_status()
+        self._update_pending()
 
     def _session_error(self, exc: RequestError) -> None:
         connection = self._connection()
@@ -679,20 +688,36 @@ class SessionScreen(Screen[None]):
         The resume response has no title. The replayed history (handled when the response
         arrives) may name older ones: the session list's (current) title wins; without
         it, the one the session had here before, if the replay names none.
+
+        The session is shown before the response, as its history comes first. If the agent
+        refuses, the session that was shown before is back.
         """
         connection = self._connection()
+        previous = self.state
         known = self.sessions.get(session_id)
         earlier = known.title if known is not None else None
         state = self._show_session(session_id, None, None, replaying=True)
         try:
             response = await connection.resume_session(session_id, setup=self.setup)
         except RequestError as exc:
-            self._fatal(f"Could not resume the session: {exc}", title="Session error", fatal=False)
+            del self.sessions[session_id]
+            if known is not None:
+                self.sessions[session_id] = known
+            text = f"Could not resume the session: {exc}"
+            if previous is not None:
+                self._show_session(
+                    previous.session_id, None, list(previous.commands), state=previous
+                )
+            else:
+                self._show_no_session()
+                text += "\nctrl+n: new session · ctrl+r: resume another one"
+            self._fatal(text, title="Session error", fatal=False)
             return
         state.replaying = False
         if title is not None or state.title is None:
             state.title = title or earlier
             self.status.refresh_status()
+        self.remember(state)
         if is_set(response.config_options):
             self.conversation.push(state.set_config_options(response.config_options))
         if is_set(response.available_commands):
@@ -727,7 +752,7 @@ class SessionScreen(Screen[None]):
         self.agent_log.add("error", f"{title}: {text.plain}")
         if fatal:
             self.attention("error", title, text.plain.splitlines()[0])
-        self.conversation.mount(panel)
+        self.conversation.append(panel)
 
     # --- AgentEvents ----------------------------------------------------------------
 
@@ -756,7 +781,8 @@ class SessionScreen(Screen[None]):
                 self.attention("turn_end", "Turn ended", reason.replace("_", " "))
             if state.title != old_title:
                 self.post_message(TitleChanged())
-                self.remember(state)
+                if not state.replaying:
+                    self.remember(state)
         if state is self.state:
             self.conversation.push(changes)
             self._update_plans(state, changes)
