@@ -1,6 +1,7 @@
 """Command line interface: ``acptui``, ``acptui run``, ``acptui connect``, ``acptui agents``."""
 
 import argparse
+from functools import partial
 import os
 from pathlib import Path
 import sys
@@ -101,7 +102,12 @@ def _parser() -> argparse.ArgumentParser:
     options.add_argument("agent", help="agent id or program")
     options.add_argument("args", nargs=argparse.REMAINDER, help="arguments for a program")
     sub.add_parser("config", help="print the config file path")
-    t3 = sub.add_parser("t3", help="open the Telegram-like TUI for T3 Code environments")
+    t3 = sub.add_parser(
+        "t3",
+        help="open the Telegram-like TUI for T3 Code environments",
+        prefix_chars="\0",
+        add_help=False,
+    )
     t3.add_argument("t3_args", nargs=argparse.REMAINDER, help="arguments forwarded to `t3tui`")
     return parser
 
@@ -207,21 +213,30 @@ def main(argv: Sequence[str] | None = None) -> None:
 
     prepare(settings.images)  # probes the terminal: before the app takes it over
 
-    setup = None
-    if spec is not None:
-        try:
-            overrides = dict(parse_option(item) for item in options.option)
-        except ValueError as exc:
-            raise SystemExit(str(exc)) from exc
-        setup = build_setup(
-            settings,
-            spec,
-            options=overrides,
-            additional_directories=options.add_dir,
-            system_prompt=options.system_prompt,
-            system_prompt_mode=options.system_prompt_mode,
-        )
-    AcpTui(settings, cwd, spec, resume_id=resume, setup=setup, config_file=options.config).run()
+    try:
+        overrides = dict(parse_option(item) for item in options.option)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+
+    make_setup = partial(
+        build_setup,
+        settings,
+        options=overrides,
+        additional_directories=options.add_dir,
+        system_prompt=options.system_prompt,
+        system_prompt_mode=options.system_prompt_mode,
+    )
+    setup = make_setup(spec) if spec is not None else None
+    setup_factory = make_setup if spec is None else None
+    AcpTui(
+        settings,
+        cwd,
+        spec,
+        resume_id=resume,
+        setup=setup,
+        setup_factory=setup_factory,
+        config_file=options.config,
+    ).run()
 
 
 def served_command(argv: Sequence[str], served: Sequence[str]) -> list[str]:

@@ -50,6 +50,75 @@ def test_bad_input(tmp_path: Path) -> None:
         main(["--config", str(tmp_path / "none.toml"), "-o", "novalue", "run", "demo"])
 
 
+def test_t3_subcommand_forwards_options(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """#36: `acptui t3 --demo` / `--env` / `--url` / `--help` reach `t3tui`."""
+    received: list[tuple[list[str], str]] = []
+
+    def fake_t3_main(argv: list[str], *, prog: str = "t3tui") -> None:
+        received.append((list(argv), prog))
+
+    import acptui.t3.cli as t3_cli
+
+    monkeypatch.setattr(t3_cli, "main", fake_t3_main)
+    main(["--config", str(tmp_path / "none.toml"), "t3", "--demo"])
+    main(["--config", str(tmp_path / "none.toml"), "t3", "--env", "work", "--help"])
+    assert received == [
+        (["--demo"], "acptui t3"),
+        (["--env", "work", "--help"], "acptui t3"),
+    ]
+
+
+def test_picker_receives_cli_session_options_and_validates_o(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#42: -o / --add-dir / --system-prompt are validated and forwarded when opening the picker."""
+    config = str(tmp_path / "none.toml")
+    with pytest.raises(SystemExit, match="KEY=VALUE"):
+        main(["--config", config, "-o", "nonsense"])
+
+    captured: dict[str, object] = {}
+
+    from acptui.config import Settings
+    import acptui.ui.app as app_mod
+
+    def fake_run(self: app_mod.AcpTui) -> None:
+        captured["app"] = self
+
+    monkeypatch.setattr(app_mod.AcpTui, "run", fake_run)
+    monkeypatch.setattr("acptui.ui.widgets.image.prepare", lambda mode: None)
+    main([
+        "--config",
+        config,
+        "--cwd",
+        str(tmp_path),
+        "-o",
+        "mode=auto",
+        "--add-dir",
+        str(tmp_path),
+        "--system-prompt",
+        "Be brief",
+    ])
+    app = captured["app"]
+    assert isinstance(app, app_mod.AcpTui)
+    assert app._pending_setup_factory is not None
+    spec = Settings().find_agent("demo")
+    assert spec is not None
+    setup = app._pending_setup_factory(spec)
+    assert [(o.config_id, o.value) for o in setup.config_options] == [("mode", "auto")]
+    assert setup.system_prompt == "Be brief"
+    assert setup.additional_directories == (str(tmp_path),)
+
+
+def test_t3_url_and_token_must_be_paired() -> None:
+    """#42: passing only --url or only --token to t3tui exits with an error."""
+    from acptui.t3.cli import _resolve_credentials
+
+    with pytest.raises(SystemExit, match="--url and --token"):
+        _resolve_credentials(None, "http://other:3773", None)
+    with pytest.raises(SystemExit, match="--url and --token"):
+        _resolve_credentials(None, None, "secret-token")
+
+
 def test_connect_takes_a_working_directory_on_the_agents_machine(tmp_path: Path) -> None:
     remote = tmp_path / "only" / "on" / "the" / "server"
 

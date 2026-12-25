@@ -199,12 +199,14 @@ class AcpTui(App[None]):
         *,
         resume_id: str | None = None,
         setup: SessionSetup | None = None,
+        setup_factory: Callable[[AgentSpec], SessionSetup] | None = None,
         config_file: Path | None = None,
     ) -> None:
         super().__init__()
         self.config_file = config_file or config_path()
         """Where the settings screen saves changes."""
         self.setup_override = setup
+        self._pending_setup_factory = setup_factory
         self.settings = settings
         self.cwd = cwd
         self.spec = spec
@@ -213,6 +215,7 @@ class AcpTui(App[None]):
         self.tabs: dict[str, SessionScreen] = {}
         """Open tabs: mode name -> session screen, in tab order."""
         self._tab_counter = 0
+        self._tab_before_picker: str | None = None
         prepare_images(settings.images)
         set_diagram_mode(settings.diagrams)
         self.alerts: list[Alert] = []
@@ -416,6 +419,8 @@ class AcpTui(App[None]):
 
     def action_new_tab(self) -> None:
         """Pick an agent for a new tab (the agent picker; escape goes back)."""
+        if self.current_mode in self.tabs:
+            self._tab_before_picker = self.current_mode
         self.switch_mode(PICKER_MODE)
         self.refresh_title()
 
@@ -484,22 +489,30 @@ class AcpTui(App[None]):
 
     def on_agent_picker_resume(self, message: AgentPicker.Resume) -> None:
         session = message.session
-        spec = self.settings.find_agent(session.agent_id)
-        if spec is None and session.url is not None:
+        spec: AgentSpec | None = None
+        if session.url is not None:
             spec = url_spec(session.url)
-        elif spec is None and session.command:
-            spec = command_spec(session.command)
+        else:
+            known = self.settings.find_agent(session.agent_id)
+            if known is not None and (not session.command or session.agent_name == known.name):
+                spec = known
+            elif session.command:
+                spec = command_spec(session.command)
+            elif known is not None:
+                spec = known
         if spec is None:
             self.notify(f"Unknown agent {session.agent_id!r}", severity="error")
             return
         cwd = Path(session.cwd)
-        if not cwd.is_dir():
+        if session.url is None and not cwd.is_dir():
             self.notify(f"The directory is gone: {cwd}", severity="error")
             return
         self.open_tab(spec, cwd, resume_id=session.session_id)
 
     def on_agent_picker_back(self) -> None:
-        if self.tabs:
+        if self._tab_before_picker is not None and self._tab_before_picker in self.tabs:
+            self.switch_tab(self._tab_before_picker)
+        elif self.tabs:
             self.switch_tab(list(self.tabs)[-1])
 
     def on_pin_toggled(self, message: PinToggled) -> None:
@@ -520,7 +533,11 @@ class AcpTui(App[None]):
 
     def on_agent_picker_picked(self, message: AgentPicker.Picked) -> None:
         self.spec = message.spec
-        self.open_tab(message.spec, Path(message.cwd) if message.cwd else None)
+        setup: SessionSetup | None = None
+        if self._pending_setup_factory is not None:
+            factory, self._pending_setup_factory = self._pending_setup_factory, None
+            setup = factory(message.spec)
+        self.open_tab(message.spec, Path(message.cwd) if message.cwd else None, setup=setup)
 
     # --- Settings ---------------------------------------------------------------------
 
@@ -544,6 +561,8 @@ class AcpTui(App[None]):
             case "expand_thoughts":
                 for screen in self.tabs.values():
                     screen.expand_thoughts = self.settings.expand_thoughts
+                    if screen.is_mounted:
+                        screen.conversation.expand_thoughts = self.settings.expand_thoughts
             case "tabs":
                 self.refresh_tabs()
             case "column_width" | "footer" | "diff_wrap" | "status_line" | "compact_input":
