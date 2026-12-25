@@ -86,7 +86,7 @@ async def test_tour_renders_every_kind_of_block(demo_spec: AgentSpec, workdir: P
         await until(pilot, lambda: isinstance(app.screen, PermissionScreen))
         dialog = app.screen
         assert isinstance(dialog, PermissionScreen)
-        assert dialog.query(DiffView)
+        await until(pilot, lambda: bool(dialog.query(DiffView)))
         await pilot.press("1")
         await until(pilot, lambda: stop_reason(screen) == "end_turn")
         await pilot.pause(0.3)
