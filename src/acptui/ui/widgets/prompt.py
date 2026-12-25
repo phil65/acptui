@@ -136,6 +136,8 @@ class PromptInput(TextArea):
         self.shell_mode = False
         """Whether the prompt takes a shell command (``!`` or ``$`` on an empty prompt)."""
         self._history_index: int | None = None
+        # The unfinished text, kept while the history is shown.
+        self._draft = ""
         self._completion_context: CompletionContext | None = None
         self.completion_list: CompletionList | None = None
         self._default_placeholder = str(self.placeholder)
@@ -292,14 +294,14 @@ class PromptInput(TextArea):
                 event.prevent_default()
                 completion_list.hide()
                 return
-            case "up" if self.cursor_location[0] == 0 and self._history:
+            case "up" if self._history and self._cursor_row() == 0:
                 event.stop()
                 event.prevent_default()
                 self._history_step(-1)
                 return
             case "down" if (
                 self._history_index is not None
-                and self.cursor_location[0] == self.document.line_count - 1
+                and self._cursor_row() == self.wrapped_document.height - 1
             ):
                 event.stop()
                 event.prevent_default()
@@ -326,13 +328,20 @@ class PromptInput(TextArea):
             self.set_shell_mode(enter)
         return True
 
+    def _cursor_row(self) -> int:
+        """The visual line the cursor is in (a wrapped line has several)."""
+        return self.wrapped_document.location_to_offset(self.cursor_location).y
+
     def _history_step(self, step: int) -> None:
         history = self._history
+        if self._history_index is None:
+            self._draft = self.text
         index = len(history) if self._history_index is None else self._history_index
         index += step
         if index >= len(history):
             self._history_index = None
-            self.load_text("")
+            self.load_text(self._draft)
+            self.move_cursor(self.document.end)
             return
         self._history_index = max(0, index)
         self.load_text(history[self._history_index])
