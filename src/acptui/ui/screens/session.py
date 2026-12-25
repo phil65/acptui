@@ -357,6 +357,8 @@ class SessionScreen(Screen[None]):
         self.connection: AgentConnection | None = None
         self.state: SessionState | None = None
         """The session shown in this screen."""
+        self._last_shown: SessionState | None = None
+        """The last session shown that isn't (or is no longer) waiting to be resumed."""
         self.sessions: dict[str, SessionState] = {}
         """Every session the agent told us about: the main one and subagent sessions."""
         self.connected = False
@@ -644,6 +646,7 @@ class SessionScreen(Screen[None]):
         self.status.refresh_status()
         self._update_pending()
         if not replaying:  # else once it is resumed
+            self._last_shown = state
             self.remember(state)
         return state
 
@@ -690,10 +693,10 @@ class SessionScreen(Screen[None]):
         it, the one the session had here before, if the replay names none.
 
         The session is shown before the response, as its history comes first. If the agent
-        refuses, the session that was shown before is back.
+        refuses, the session that was shown before is back, unless the user has gone on
+        to another one meanwhile.
         """
         connection = self._connection()
-        previous = self.state
         known = self.sessions.get(session_id)
         earlier = known.title if known is not None else None
         state = self._show_session(session_id, None, None, replaying=True)
@@ -704,16 +707,20 @@ class SessionScreen(Screen[None]):
             if known is not None:
                 self.sessions[session_id] = known
             text = f"Could not resume the session: {exc}"
-            if previous is not None:
-                self._show_session(
-                    previous.session_id, None, list(previous.commands), state=previous
-                )
-            else:
-                self._show_no_session()
+            if self.state is state:
+                if (last := self._last_shown) is not None:
+                    self._show_session(last.session_id, None, list(last.commands), state=last)
+                else:
+                    self._show_no_session()
+            if self.state is None:
                 text += "\nctrl+n: new session · ctrl+r: resume another one"
             self._fatal(text, title="Session error", fatal=False)
             return
         state.replaying = False
+        if self.state is None:  # another resume was refused meanwhile
+            self._show_session(session_id, None, None, state=state)
+        elif self.state is state:
+            self._last_shown = state
         if title is not None or state.title is None:
             state.title = title or earlier
             self.status.refresh_status()
@@ -1515,7 +1522,7 @@ class SessionScreen(Screen[None]):
         await asyncio.sleep(0)
         self.closing = False
         self.sessions.clear()
-        self.state = None
+        self.state = self._last_shown = None
         self.status.state = None
         self.conversation.show(None)
         self._update_pending()

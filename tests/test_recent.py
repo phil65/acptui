@@ -1,8 +1,10 @@
 """Recent sessions across agents, resumed from the picker."""
 
+import asyncio
 from typing import TYPE_CHECKING
 
 from aclientp import RequestError
+from aclientp.schema.v2 import ResumeSessionResponse
 import pytest
 
 from acptui.config import Settings
@@ -17,8 +19,6 @@ from tests.test_app import SIZE, connected, send, session, stop_reason, until
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-    from aclientp.schema.v2 import ResumeSessionResponse
 
     from acptui.config import AgentSpec
     from acptui.ui.screens.session import SessionScreen
@@ -141,3 +141,66 @@ async def test_a_failed_resume_at_the_start_leaves_no_session(
         await until(pilot, lambda: screen.state is not None)
         await send(pilot, "/echo hello")
         await until(pilot, lambda: stop_reason(screen) == "end_turn")
+
+
+async def test_a_late_refusal_keeps_the_new_session(demo_spec: AgentSpec, workdir: Path) -> None:
+    app = AcpTui(Settings(), workdir, demo_spec)
+    async with app.run_test(size=SIZE) as pilot:
+        screen = await connected(pilot, app)
+        screen._show_no_session()  # as at the start with --resume
+        screen.sessions.clear()
+        screen._last_shown = None
+        waiting, answer = asyncio.Event(), asyncio.Event()
+
+        async def refuse_late(*_: object, **__: object) -> ResumeSessionResponse:
+            waiting.set()
+            await answer.wait()
+            raise RequestError(-32603, "no session slow")
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(screen._connection(), "resume_session", refuse_late)
+            screen.spawn(screen._resume("slow"))
+            await waiting.wait()
+            await pilot.press("ctrl+n")
+            await until(pilot, lambda: screen.state is not None and not screen.state.replaying)
+            await send(pilot, "/echo one")
+            await until(pilot, lambda: stop_reason(screen) == "end_turn")
+            state = screen.state
+            answer.set()
+            await until(pilot, lambda: "no session slow" in panels(screen))
+        assert state is not None
+        assert screen.state is state
+        assert screen.sessions == {state.session_id: state}
+        await until(pilot, lambda: len(screen.query(AgentMessageView)) == 1)
+        await send(pilot, "/echo two")
+        await until(pilot, lambda: len(screen.query(AgentMessageView)) == 2)
+
+
+async def test_a_refused_second_resume(demo_spec: AgentSpec, workdir: Path) -> None:
+    app = AcpTui(Settings(), workdir, demo_spec)
+    async with app.run_test(size=SIZE) as pilot:
+        screen = await connected(pilot, app)
+        first = screen.state
+        assert first is not None
+        waiting, answer = asyncio.Event(), asyncio.Event()
+
+        async def resume(session_id: str, **_: object) -> ResumeSessionResponse:
+            if session_id == "bad":
+                raise RequestError(-32603, "no session bad")
+            waiting.set()
+            await answer.wait()
+            return ResumeSessionResponse()
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(screen._connection(), "resume_session", resume)
+            screen.spawn(screen._resume("slow"))
+            await waiting.wait()
+            await screen._resume("bad")
+            assert screen.state is first  # not the one that still waits
+            assert [s.session_id for s in RecentSessions().load()] == [first.session_id]
+
+            screen._show_no_session()  # as at the start with --resume
+            answer.set()
+            await until(pilot, lambda: screen.state is not None)
+            assert screen.state is screen.sessions["slow"]
+            assert not screen.state.replaying
