@@ -10,11 +10,23 @@ from typing import TYPE_CHECKING
 from aclientp.schema.v2 import (
     AcceptElicitationResponse,
     CommandPermissionSubject,
+    Content as ToolContent,
+    ImageContent,
     PermissionOption,
     RequestPermissionRequest,
     SelectedPermissionOutcome,
+    Terminal,
+    TerminalUpdate,
+    TextContent,
+    ToolCallLocation,
+    ToolCallPermissionSubject,
+    ToolCallSessionUpdate,
+    ToolCallUpdate,
+    UnknownPermissionSubject,
+    UpdateSessionNotification,
     UrlElicitationRequest,
 )
+from textual.widgets import Button
 
 from acptui.config import Settings
 from acptui.ui.app import AcpTui
@@ -243,3 +255,186 @@ async def test_quit_with_dialogs_in_several_tabs(demo_spec: AgentSpec, workdir: 
         results = await asyncio.wait_for(asyncio.gather(*questions), 5)
     assert results == [cancelled()] * 3
     assert app.return_code == 0
+
+
+def _permission_text(screen: PermissionScreen) -> str:
+    return "\n".join(str(widget.render()) for widget in screen.query("#details Static"))
+
+
+async def test_permission_dialog_shows_stored_tool_call(
+    demo_spec: AgentSpec, workdir: Path
+) -> None:
+    """#9: a patch with only toolCallId shows the stored tool call details."""
+    app = AcpTui(Settings(), workdir, demo_spec)
+    async with app.run_test(size=SIZE) as pilot:
+        screen = app.tabs["session-1"]
+        await ready(pilot, screen)
+        assert screen.state is not None
+        sid = screen.state.session_id
+        screen.session_update(
+            UpdateSessionNotification(
+                session_id=sid,
+                update=ToolCallSessionUpdate(
+                    tool_call_id="call_001",
+                    kind="execute",
+                    title="rm -rf build && git push --force",
+                    locations=[ToolCallLocation(path=str(workdir / "build"), line=42)],
+                    content=[ToolContent(content=TextContent(text="$ rm -rf build"))],
+                ),
+            )
+        )
+        request = RequestPermissionRequest(
+            session_id=sid,
+            title="Allow this tool call?",
+            subject=ToolCallPermissionSubject(tool_call=ToolCallUpdate(tool_call_id="call_001")),
+            options=[
+                PermissionOption(option_id="a", name="Allow", kind="allow_once"),
+                PermissionOption(option_id="r", name="Reject", kind="reject_once"),
+            ],
+        )
+        task = start(screen.request_permission(request))
+        await until(pilot, lambda: isinstance(app.screen, PermissionScreen))
+        assert isinstance(app.screen, PermissionScreen)
+        text = _permission_text(app.screen)
+        assert "rm -rf build && git push --force" in text
+        assert "build:42" in text
+        assert "$ rm -rf build" in text
+        await pilot.press("2")
+        assert chosen(await asyncio.wait_for(task, 5)) == "r"
+
+
+async def test_permission_dialog_shows_all_content_kinds_raw_input_and_unknown_subject(
+    demo_spec: AgentSpec, workdir: Path
+) -> None:
+    """#10: text, terminal, image, raw_input fallback, and unknown subject are shown."""
+    app = AcpTui(Settings(), workdir, demo_spec)
+    async with app.run_test(size=SIZE) as pilot:
+        screen = app.tabs["session-1"]
+        await ready(pilot, screen)
+        assert screen.state is not None
+        sid = screen.state.session_id
+        screen.session_update(
+            UpdateSessionNotification(
+                session_id=sid,
+                update=TerminalUpdate(terminal_id="term_1", command="pytest -q", cwd=str(workdir)),
+            )
+        )
+        # 1) Text + terminal + image content
+        request = RequestPermissionRequest(
+            session_id=sid,
+            title="Allow tool?",
+            subject=ToolCallPermissionSubject(
+                tool_call=ToolCallUpdate(
+                    tool_call_id="call_content",
+                    title="bash",
+                    content=[
+                        ToolContent(content=TextContent(text="$ rm -r build")),
+                        Terminal(terminal_id="term_1"),
+                        ToolContent(content=ImageContent(data="AAAA", mime_type="image/png")),
+                    ],
+                )
+            ),
+            options=[PermissionOption(option_id="r", name="Reject", kind="reject_once")],
+        )
+        task = start(screen.request_permission(request))
+        await until(pilot, lambda: isinstance(app.screen, PermissionScreen))
+        assert isinstance(app.screen, PermissionScreen)
+        text = _permission_text(app.screen)
+        assert "$ rm -r build" in text
+        assert "$ pytest -q" in text
+        assert "image/png" in text
+        await pilot.press("1")
+        await asyncio.wait_for(task, 5)
+        await until(pilot, lambda: app.screen is screen)
+
+        # 2) raw_input fallback when there is no content
+        raw_request = RequestPermissionRequest(
+            session_id=sid,
+            title="Allow raw?",
+            subject=ToolCallPermissionSubject(
+                tool_call=ToolCallUpdate(
+                    tool_call_id="call_raw",
+                    title="run_sql",
+                    raw_input={"query": "DROP TABLE users"},
+                )
+            ),
+            options=[PermissionOption(option_id="r", name="Reject", kind="reject_once")],
+        )
+        task = start(screen.request_permission(raw_request))
+        await until(pilot, lambda: isinstance(app.screen, PermissionScreen))
+        assert isinstance(app.screen, PermissionScreen)
+        assert "DROP TABLE users" in _permission_text(app.screen)
+        await pilot.press("1")
+        await asyncio.wait_for(task, 5)
+        await until(pilot, lambda: app.screen is screen)
+
+        # 3) Unknown subject shows a note
+        unknown_request = RequestPermissionRequest(
+            session_id=sid,
+            title="Allow custom?",
+            subject=UnknownPermissionSubject(type="mcp_server"),
+            options=[PermissionOption(option_id="r", name="Reject", kind="reject_once")],
+        )
+        task = start(screen.request_permission(unknown_request))
+        await until(pilot, lambda: isinstance(app.screen, PermissionScreen))
+        assert isinstance(app.screen, PermissionScreen)
+        assert "unknown subject: mcp_server" in _permission_text(app.screen)
+        await pilot.press("1")
+        await asyncio.wait_for(task, 5)
+
+
+async def test_permission_dialog_stacks_long_options_when_narrow(
+    demo_spec: AgentSpec, workdir: Path
+) -> None:
+    """#38: long option names stack vertically and stay fully visible at 80 columns."""
+    app = AcpTui(Settings(), workdir, demo_spec)
+    async with app.run_test(size=(80, 24)) as pilot:
+        screen = app.tabs["session-1"]
+        await ready(pilot, screen)
+        assert screen.state is not None
+        request = RequestPermissionRequest(
+            session_id=screen.state.session_id,
+            title="Allow edit?",
+            options=[
+                PermissionOption(option_id="a", name="Yes", kind="allow_once"),
+                PermissionOption(
+                    option_id="b",
+                    name="Yes, and allow all edits in /some/project/dir during this session",
+                    kind="allow_always",
+                ),
+                PermissionOption(
+                    option_id="c",
+                    name="No, and tell the agent what to do differently",
+                    kind="reject_once",
+                ),
+            ],
+        )
+        task = start(screen.request_permission(request))
+        await until(pilot, lambda: isinstance(app.screen, PermissionScreen))
+        await pilot.pause(0.1)
+        assert isinstance(app.screen, PermissionScreen)
+        options_box = app.screen.query_one("#options")
+        assert options_box.has_class("-stacked")
+        buttons = list(app.screen.query("#options Button"))
+        assert len(buttons) == 3
+        dialog_region = app.screen.query_one("#dialog").region
+        for button in buttons:
+            assert isinstance(button, Button)
+            assert button.region.width > 0
+            assert button.region.height >= 1
+            assert button.region.right <= dialog_region.right
+            assert button.region.bottom <= dialog_region.bottom
+        # Buttons should be below each other (strictly increasing y)
+        assert buttons[0].region.y < buttons[1].region.y < buttons[2].region.y
+        await pilot.press("3")
+        assert chosen(await asyncio.wait_for(task, 5)) == "c"
+        await until(pilot, lambda: app.screen is screen)
+
+        # Short options stay on one horizontal row
+        short_task = ask(screen, "ls")
+        await until(pilot, lambda: isinstance(app.screen, PermissionScreen))
+        await pilot.pause(0.1)
+        assert isinstance(app.screen, PermissionScreen)
+        assert not app.screen.query_one("#options").has_class("-stacked")
+        await pilot.press("1")
+        assert chosen(await asyncio.wait_for(short_task, 5)) == "yes-ls"

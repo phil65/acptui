@@ -802,11 +802,23 @@ class SessionScreen(Screen[None]):
         self, request: RequestPermissionRequest
     ) -> RequestPermissionResponse:
         state = self._state_for(request.session_id)
+        tool_call = None
         if is_set(request.subject) and isinstance(request.subject, ToolCallPermissionSubject):
             changes = state.apply_tool_call(request.subject.tool_call)
             if state is self.state:
                 self.conversation.push(changes)
-        screen = PermissionScreen(request, state.cwd, self.diff_mode)
+            elif (
+                sub_screen := self._subagent_screens.get(state.session_id)
+            ) is not None and sub_screen.is_attached:
+                sub_screen.conversation.push(changes)
+            tool_call = state.tool_calls.get(request.subject.tool_call.tool_call_id)
+        screen = PermissionScreen(
+            request,
+            state.cwd,
+            self.diff_mode,
+            tool_call=tool_call,
+            state=state,
+        )
         options = ", ".join(option.name for option in request.options)
         return await self._ask(screen, cancelled(), (request.title, options))
 
