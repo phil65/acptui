@@ -6,13 +6,15 @@ session, or one of its subagent sessions).
 """
 
 import asyncio
+import contextlib
 from dataclasses import dataclass
 import datetime as dt
 import json
 import os
 from pathlib import Path
+import shlex
 import sys
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, ClassVar, Literal
 
 from aclientp.exceptions import RequestError
 from aclientp.schema.v2 import (
@@ -31,6 +33,7 @@ from aclientp.schema.v2 import (
 )
 from aclientp.schema.v2.base import is_set
 import platformdirs
+from textual.app import SuspendNotSupported
 from textual.binding import Binding
 from textual.containers import Vertical
 from textual.content import Content
@@ -226,10 +229,18 @@ class SubagentScreen(Screen[None]):
     SubagentScreen { #subagent-title { height: 1; background: $panel; padding: 0 1; } }
     """
 
-    def __init__(self, parent: SessionScreen, state: SessionState, title: str) -> None:
+    def __init__(
+        self,
+        parent: SessionScreen,
+        state: SessionState,
+        title: str,
+        *,
+        parent_state: SessionState | None = None,
+    ) -> None:
         super().__init__()
         self.parent_screen = parent
         self.state = state
+        self.parent_state = parent_state if parent_state is not None else parent.state
         self.title_text = title
 
     def compose(self) -> ComposeResult:
@@ -259,7 +270,19 @@ class SubagentScreen(Screen[None]):
 
     def action_cancel_subagent(self) -> None:
         """Cancel the subagent's work (if the parent allows it)."""
-        self.parent_screen.cancel_subagent(self.state.session_id)
+        self.parent_screen.cancel_subagent(self.state.session_id, parent=self.parent_state)
+
+    def on_tool_call_view_cancel_requested(self, message: ToolCallView.CancelRequested) -> None:
+        self.parent_screen.cancel_tool_call(self.state.session_id, message.tool_call_id)
+
+    def on_terminal_view_cancel_requested(self, message: TerminalView.CancelRequested) -> None:
+        self.parent_screen.cancel_terminal(self.state.session_id, message.terminal_id)
+
+    def on_subagent_view_open(self, message: SubagentView.Open) -> None:
+        self.parent_screen.open_subagent(message.session_id, parent=self.state)
+
+    def on_subagent_view_cancel_requested(self, message: SubagentView.CancelRequested) -> None:
+        self.parent_screen.cancel_subagent(message.session_id, parent=self.state)
 
 
 class SessionScreen(Screen[None]):
@@ -353,6 +376,10 @@ class SessionScreen(Screen[None]):
         self.expand_thoughts = expand_thoughts
         self.tool_expand: ToolExpand = tool_expand
         self.resume_id = resume_id
+        self._pending_after_login: (
+            tuple[Literal["new", "resume"], str | None, str | None] | None
+        ) = None
+        """Session action that failed with -32000 and should run once login succeeds."""
         self.setup = setup or SessionSetup()
         self.connection: AgentConnection | None = None
         self.state: SessionState | None = None
@@ -647,6 +674,9 @@ class SessionScreen(Screen[None]):
         self._update_pending()
         if not replaying:  # else once it is resumed
             self._last_shown = state
+            self._pending_after_login = None
+            if self.resume_id is not None and session_id != self.resume_id:
+                self.resume_id = None
             self.remember(state)
         return state
 
@@ -697,6 +727,9 @@ class SessionScreen(Screen[None]):
         to another one meanwhile.
         """
         connection = self._connection()
+        if self.state is not None and self.state.session_id == session_id and self.state.running:
+            self.notify("This session is already open", timeout=2)
+            return
         known = self.sessions.get(session_id)
         earlier = known.title if known is not None else None
         state = self._show_session(session_id, None, None, replaying=True)
@@ -706,17 +739,24 @@ class SessionScreen(Screen[None]):
             del self.sessions[session_id]
             if known is not None:
                 self.sessions[session_id] = known
-            text = f"Could not resume the session: {exc}"
             if self.state is state:
                 if (last := self._last_shown) is not None:
                     self._show_session(last.session_id, None, list(last.commands), state=last)
                 else:
                     self._show_no_session()
+            if exc.code == -32000:  # noqa: PLR2004 - authentication required
+                self._pending_after_login = ("resume", session_id, title)
+                self._session_error(exc)
+                return
+            text = f"Could not resume the session: {exc}"
             if self.state is None:
                 text += "\nctrl+n: new session · ctrl+r: resume another one"
             self._fatal(text, title="Session error", fatal=False)
             return
         state.replaying = False
+        self._pending_after_login = None
+        if self.resume_id is not None and session_id != self.resume_id:
+            self.resume_id = None
         if self.state is None:  # another resume was refused meanwhile
             self._show_session(session_id, None, None, state=state)
         elif self.state is state:
@@ -1018,6 +1058,9 @@ class SessionScreen(Screen[None]):
         if state is None or connection is None or not self.connected:
             self.notify("Not connected to an agent", severity="warning")
             return
+        if state.replaying:
+            self.notify("The session is still loading", severity="warning")
+            return
         skills = frozenset(c.name for c in state.commands if isinstance(c, Skill))
         options = PromptOptions(
             embedded_context=connection.supports_embedded_context,
@@ -1290,9 +1333,21 @@ class SessionScreen(Screen[None]):
 
     async def _new_session(self) -> None:
         connection = self._connection()
-        if self.state is not None:
-            await connection.close_session(self.state.session_id)
-        await self._start_session(None)
+        old = self.state
+        try:
+            response = await connection.new_session(self.setup)
+        except RequestError as exc:
+            if exc.code == -32000:  # noqa: PLR2004 - authentication required
+                self._pending_after_login = ("new", None, None)
+            self._session_error(exc)
+            self.prompt.focus()
+            return
+        self._show_session(
+            response.session_id, response.config_options, response.available_commands
+        )
+        if old is not None and old.session_id != response.session_id:
+            with contextlib.suppress(RequestError, ConnectionError):
+                await connection.close_session(old.session_id)
         self.prompt.focus()
 
     def action_resume_session(self) -> None:
@@ -1553,35 +1608,61 @@ class SessionScreen(Screen[None]):
 
     def on_tool_call_view_cancel_requested(self, message: ToolCallView.CancelRequested) -> None:
         state = self.state
-        if state is not None and self.connection is not None:
-            self.spawn(self.connection.cancel_tool_call(state.session_id, message.tool_call_id))
+        if state is not None:
+            self.cancel_tool_call(state.session_id, message.tool_call_id)
+
+    def cancel_tool_call(self, session_id: str, tool_call_id: str) -> None:
+        """Cancel a running tool call in ``session_id``."""
+        if self.connection is not None:
+            self.spawn(self.connection.cancel_tool_call(session_id, tool_call_id))
 
     def on_terminal_view_cancel_requested(self, message: TerminalView.CancelRequested) -> None:
         state = self.state
-        if state is not None and self.connection is not None:
-            self.spawn(self.connection.cancel_terminal(state.session_id, message.terminal_id))
+        if state is not None:
+            self.cancel_terminal(state.session_id, message.terminal_id)
+
+    def cancel_terminal(self, session_id: str, terminal_id: str) -> None:
+        """Cancel a running terminal in ``session_id``."""
+        if self.connection is not None:
+            self.spawn(self.connection.cancel_terminal(session_id, terminal_id))
 
     def on_subagent_view_open(self, message: SubagentView.Open) -> None:
-        state = self._state_for(message.session_id)
-        parent = self.state
-        child = parent.subagents.get(message.session_id) if parent is not None else None
+        self.open_subagent(message.session_id)
+
+    def open_subagent(self, session_id: str, *, parent: SessionState | None = None) -> None:
+        """Push a :class:`SubagentScreen` for ``session_id`` (main or nested subagent)."""
+        state = self._state_for(session_id)
+        owner = parent if parent is not None else self.state
+        child = owner.subagents.get(session_id) if owner is not None else None
         screen = SubagentScreen(
-            self, state, child.display_title if child is not None else message.session_id
+            self,
+            state,
+            child.display_title if child is not None else session_id,
+            parent_state=owner,
         )
-        self._subagent_screens[message.session_id] = screen
+        self._subagent_screens[session_id] = screen
 
         def closed(_: None) -> None:
-            self._subagent_screens.pop(message.session_id, None)
+            self._subagent_screens.pop(session_id, None)
 
         self.app.push_screen(screen, callback=closed)
 
     def on_subagent_view_cancel_requested(self, message: SubagentView.CancelRequested) -> None:
         self.cancel_subagent(message.session_id)
 
-    def cancel_subagent(self, session_id: str) -> None:
+    def cancel_subagent(self, session_id: str, *, parent: SessionState | None = None) -> None:
         """Cancel a subagent's work, if its parent allows it."""
-        parent = self.state
-        child = parent.subagents.get(session_id) if parent is not None else None
+        owner = parent if parent is not None else self.state
+        child = owner.subagents.get(session_id) if owner is not None else None
+        if child is None:
+            child = next(
+                (
+                    state.subagents[session_id]
+                    for state in self.sessions.values()
+                    if session_id in state.subagents
+                ),
+                None,
+            )
         if child is None or not child.can_cancel or self.connection is None:
             self.notify("This subagent cannot be cancelled", timeout=2)
             return
@@ -1605,11 +1686,12 @@ class SessionScreen(Screen[None]):
         )
 
     async def login(self, method_id: str) -> None:
-        """Log in with an auth method, then retry creating a session."""
+        """Log in with an auth method, then retry creating or resuming a session."""
         connection = self._connection()
         method = next((m for m in connection.auth_methods if m.method_id == method_id), None)
         if isinstance(method, AuthMethodTerminal):
-            await self._terminal_login(method)
+            if not await self._terminal_login(method):
+                return
         else:
             try:
                 await connection.login(method_id)
@@ -1619,7 +1701,14 @@ class SessionScreen(Screen[None]):
         self.notify("Logged in", timeout=2)
         if connection.supports_auth_status:
             await self._refresh_auth_status()
-        if self.state is None:
+        pending, self._pending_after_login = self._pending_after_login, None
+        if pending is not None:
+            kind, session_id, title = pending
+            if kind == "resume" and session_id is not None:
+                await self._resume(session_id, title)
+            else:
+                await self._new_session()
+        elif self.state is None:
             await self._start_session(None)
 
     async def logout(self) -> None:
@@ -1634,19 +1723,34 @@ class SessionScreen(Screen[None]):
         if connection.supports_auth_status:
             await self._refresh_auth_status()
 
-    async def _terminal_login(self, method: AuthMethodTerminal) -> None:
+    async def _terminal_login(self, method: AuthMethodTerminal) -> bool:
         if not self.spec.command:
             self.notify("Terminal login needs a local agent", severity="error")
-            return
+            return False
         args = list(method.args) if is_set(method.args) else []
         env = self.spec.process_env()
         if is_set(method.env):
             env.update({variable.name: variable.value for variable in method.env})
-        with self.app.suspend():
-            process = await asyncio.create_subprocess_exec(
-                *self.spec.command, *args, env=env, cwd=self.cwd
+        cmd = [*self.spec.command, *args]
+        try:
+            with self.app.suspend():
+                process = await asyncio.create_subprocess_exec(*cmd, env=env, cwd=self.cwd)
+                code = await process.wait()
+        except SuspendNotSupported:
+            self.notify(
+                f"Run in a terminal to log in: {shlex.join(cmd)}",
+                severity="warning",
+                timeout=10,
+                markup=False,
             )
-            await process.wait()
+            return False
+        except OSError as exc:
+            self.notify(f"Login failed: {exc}", severity="error")
+            return False
+        if code != 0:
+            self.notify(f"Login failed (exit code {code})", severity="error")
+            return False
+        return True
 
     def on_unmount(self) -> None:
         if self.shell is not None:
