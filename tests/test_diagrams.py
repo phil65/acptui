@@ -1,5 +1,7 @@
 """Mermaid fences drawn as diagrams: closure, mode resolution, drawing, the fence widget."""
 
+import sys
+import traceback
 from typing import TYPE_CHECKING, Any
 
 from PIL import Image
@@ -238,8 +240,14 @@ async def _fence_of(pilot: Pilot[None]) -> MermaidFence:
 
 
 async def _shown(pilot: Pilot[None], fence: MermaidFence, shown: DrawMode) -> None:
-    # The first image of a process loads the fonts: more than 20 s on a busy Windows runner
-    await until(pilot, lambda: fence.shown == shown, timeout=60)
+    try:
+        await until(pilot, lambda: fence.shown == shown)
+    except TimeoutError:
+        frames = sys._current_frames().values()
+        stacks = "\n".join("".join(traceback.format_stack(frame, limit=6)) for frame in frames)
+        note = fence.query_one(".diagram-note", Static).content
+        state = f"{fence.is_attached=} {fence.size=} {fence.wanted()=} {fence._pending=}"
+        pytest.fail(f"{fence.shown=}, not {shown}: {note=} {state}\n{stacks}")
 
 
 async def test_a_diagram_is_drawn_once_its_fence_is_closed() -> None:
