@@ -238,7 +238,8 @@ async def _fence_of(pilot: Pilot[None]) -> MermaidFence:
 
 
 async def _shown(pilot: Pilot[None], fence: MermaidFence, shown: DrawMode) -> None:
-    await until(pilot, lambda: fence.shown == shown)
+    # The first image of a process loads the fonts: more than 20 s on a busy Windows runner
+    await until(pilot, lambda: fence.shown == shown, timeout=60)
 
 
 async def test_a_diagram_is_drawn_once_its_fence_is_closed() -> None:
