@@ -158,6 +158,8 @@ class Shell:
         self.on_output = on_output
         """Called with the running command whenever it has new output or finishes."""
         self.current: ShellCommand | None = None
+        self.starting = False
+        """Whether the shell process is still initializing."""
         self.persistent = False
         """Whether state (``cd``, variables) carries over between commands."""
 
@@ -231,7 +233,7 @@ class PtyShell(Shell):
     @property
     def running(self) -> bool:
         """Whether the shell process is up."""
-        return self._master is not None
+        return self._master is not None and not self.starting
 
     async def start(self) -> None:
         """Start the shell and wait until it is set up (prompt and echo off)."""
@@ -242,37 +244,44 @@ class PtyShell(Shell):
         import pty
         import termios
 
-        master, slave = pty.openpty()
-
-        def controlling_terminal() -> None:
-            os.setsid()
-            fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
-
-        self._process = await asyncio.create_subprocess_exec(
-            self.program,
-            "-i",
-            stdin=slave,
-            stdout=slave,
-            stderr=slave,
-            cwd=self.cwd,
-            env={**os.environ, **SHELL_ENV},
-            preexec_fn=controlling_terminal,
-        )
-        os.close(slave)
-        os.set_blocking(master, False)
-        self._master = master
-        self._ready = asyncio.Event()
-        asyncio.get_running_loop().add_reader(master, self._on_readable)
-        init = _ZSH_INIT if Path(self.program).name == "zsh" else _BASH_INIT
-        self._write(f" {init}\n")
+        self.starting = True
         try:
-            await asyncio.wait_for(self._ready.wait(), INIT_TIMEOUT)
-        except TimeoutError:
-            self.close()
-            msg = f"{self.program} did not come up within {INIT_TIMEOUT:.0f}s"
-            raise OSError(msg) from None
+            master, slave = pty.openpty()
+
+            def controlling_terminal() -> None:
+                os.setsid()
+                fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+
+            self._process = await asyncio.create_subprocess_exec(
+                self.program,
+                "-i",
+                stdin=slave,
+                stdout=slave,
+                stderr=slave,
+                cwd=self.cwd,
+                env={**os.environ, **SHELL_ENV},
+                preexec_fn=controlling_terminal,
+            )
+            os.close(slave)
+            os.set_blocking(master, False)
+            self._master = master
+            self._ready = asyncio.Event()
+            asyncio.get_running_loop().add_reader(master, self._on_readable)
+            init = _ZSH_INIT if Path(self.program).name == "zsh" else _BASH_INIT
+            self._write(f" {init}\n")
+            try:
+                await asyncio.wait_for(self._ready.wait(), INIT_TIMEOUT)
+            except TimeoutError:
+                self.close()
+                msg = f"{self.program} did not come up within {INIT_TIMEOUT:.0f}s"
+                raise OSError(msg) from None
+        finally:
+            self.starting = False
 
     async def run(self, command: str) -> ShellCommand:
+        if self.starting:
+            msg = "The shell is still starting"
+            raise RuntimeError(msg)
         if self.busy:
             msg = "A command is still running"
             raise RuntimeError(msg)

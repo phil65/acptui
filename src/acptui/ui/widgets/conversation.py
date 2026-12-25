@@ -25,7 +25,6 @@ from acptui.ui.widgets.blocks import (
     make_view,
 )
 from acptui.ui.widgets.diagram import MermaidFence
-from acptui.ui.widgets.terminal import TerminalView
 
 
 if TYPE_CHECKING:
@@ -34,6 +33,7 @@ if TYPE_CHECKING:
     from acptui.config import DiffViewMode, ToolExpand
     from acptui.protocol.state import Change, Entry, SessionField, SessionState
     from acptui.ui.agent_log import AgentLog
+    from acptui.ui.widgets.terminal import TerminalView
 
 
 class ConversationView(VerticalScroll):
@@ -107,6 +107,7 @@ class ConversationView(VerticalScroll):
         """Blocks kept on screen (0: all); older ones are removed (after toad's pruning)."""
         self.state: SessionState | None = None
         self._views: dict[Entry, Widget] = {}
+        self._terminal_views: dict[str, set[TerminalView]] = {}
         self._unmounted: dict[Widget, bool] = {}
         """Views created but not mounted yet; ``True``: their entry changed since."""
         self.block_cursor: Widget | None = None
@@ -136,9 +137,23 @@ class ConversationView(VerticalScroll):
             del self._views[entry]
         await self.remove_children(old)
 
+    def register_terminal_view(self, view: TerminalView) -> None:
+        """Index a mounted terminal view by terminal id for O(1) output refreshes."""
+        self._terminal_views.setdefault(view.terminal.terminal_id, set()).add(view)
+
+    def unregister_terminal_view(self, view: TerminalView) -> None:
+        """Remove a terminal view from the terminal-id index on unmount."""
+        views = self._terminal_views.get(view.terminal.terminal_id)
+        if views is not None:
+            views.discard(view)
+            if not views:
+                del self._terminal_views[view.terminal.terminal_id]
+
     def clear_view(self) -> None:
         """Remove what is shown; later entries appear as usual (the state is kept)."""
         self._queue.put_nowait(None)
+        if self.state is not None and self.state.running and self.state.entries:
+            self._queue.put_nowait([EntryAdded(self.state.entries[-1])])
 
     def push(self, changes: list[Change]) -> None:
         """Queue changes of the shown session for rendering."""
@@ -166,6 +181,7 @@ class ConversationView(VerticalScroll):
                 if changes is None:
                     self._unmounted.clear()
                     self._views.clear()
+                    self._terminal_views.clear()
                     await self.remove_children()
                     continue
                 for change in changes:
@@ -217,13 +233,12 @@ class ConversationView(VerticalScroll):
             case EntriesRemoved(entries=entries):
                 await self._remove_entries(entries)
             case TerminalChanged(terminal=terminal):
-                await self._mount_new()
-                for terminal_view in self.query(TerminalView):
-                    if terminal_view.terminal is terminal:
+                for terminal_view in list(self._terminal_views.get(terminal.terminal_id, ())):
+                    if terminal_view.terminal is terminal and terminal_view.is_mounted:
                         terminal_view.refresh_terminal()
             case SessionChanged(field=field):
-                await self._mount_new()
                 if field == "activity" and not state.running:
+                    await self._mount_new()
                     for message in self.query(AgentMessageView):
                         await message.finish()
                     for thought in self.query(ThoughtView):
