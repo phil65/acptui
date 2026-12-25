@@ -8,6 +8,7 @@ import platformdirs
 from textual.binding import Binding
 from textual.containers import VerticalScroll
 from textual.message import Message
+from textual.widget import Widget
 
 from acptui.protocol.state import (
     EntriesRemoved,
@@ -29,8 +30,6 @@ from acptui.ui.widgets.terminal import TerminalView
 
 if TYPE_CHECKING:
     from collections.abc import Coroutine
-
-    from textual.widget import Widget
 
     from acptui.config import DiffViewMode, ToolExpand
     from acptui.protocol.state import Change, Entry, SessionField, SessionState
@@ -113,7 +112,7 @@ class ConversationView(VerticalScroll):
         self.block_cursor: Widget | None = None
         """The block the block cursor is on."""
         # ``None`` clears the view.
-        self._queue: asyncio.Queue[list[Change] | None] = asyncio.Queue()
+        self._queue: asyncio.Queue[list[Change] | Widget | None] = asyncio.Queue()
 
     def on_mount(self) -> None:
         self.anchor()
@@ -146,6 +145,10 @@ class ConversationView(VerticalScroll):
         if changes:
             self._queue.put_nowait(changes)
 
+    def append(self, widget: Widget) -> None:
+        """Add a widget that is no entry (an error) after everything pushed so far."""
+        self._queue.put_nowait(widget)
+
     def stop(self) -> None:
         """Stop rendering."""
         self.workers.cancel_group(self, "render")
@@ -156,6 +159,10 @@ class ConversationView(VerticalScroll):
             while not self._queue.empty():  # what arrived meanwhile: mounted together
                 batch.append(self._queue.get_nowait())
             for changes in batch:
+                if isinstance(changes, Widget):
+                    await self._guarded(self._mount_new(), "new blocks")
+                    await self.mount(changes)
+                    continue
                 if changes is None:
                     self._unmounted.clear()
                     self._views.clear()
