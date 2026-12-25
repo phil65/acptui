@@ -1,19 +1,24 @@
 """Agent registry and the config file."""
 
+import sys
 from typing import TYPE_CHECKING
 
+from aclientp.schema.v2 import McpServerStdio
 import pytest
 
 from acptui.config import (
     BUILTIN_AGENTS,
     AgentSpec,
     ConfigError,
+    McpServerConfig,
+    Settings,
     command_spec,
     expand_env,
     load_settings,
     split_command,
     url_spec,
 )
+from acptui.setup import build_setup
 
 
 if TYPE_CHECKING:
@@ -214,3 +219,20 @@ def test_process_env(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "HTTP_PROXY" not in env
     assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "login"
     assert env["OWN"] == "x"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows guesses the user's directory")
+def test_directories_and_commands_of_an_unknown_user() -> None:
+    settings = Settings(
+        additional_directories=["~no-such-user/src"],
+        mcp_servers=[McpServerConfig(name="tool", command="~no-such-user/tool")],
+    )
+    spec = settings.find_agent("demo")
+    assert spec is not None
+    setup = build_setup(settings, spec, additional_directories=["~"])
+    unknown, home = setup.additional_directories
+    assert unknown.endswith("/~no-such-user/src")
+    assert "~" not in home
+    (server,) = setup.mcp_servers
+    assert isinstance(server, McpServerStdio)
+    assert server.command.endswith("/~no-such-user/tool")

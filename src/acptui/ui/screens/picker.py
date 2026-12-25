@@ -4,7 +4,6 @@ Pinned agents (``pinned_agents`` in the config; ``p`` here or in the details) co
 numbered: ``1``-``9`` start one at once (after toad's launcher, "show in launcher").
 """
 
-import contextlib
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
@@ -16,7 +15,7 @@ from textual.screen import Screen
 from textual.widgets import Footer, Input, OptionList, Static
 from textual.widgets.option_list import Option
 
-from acptui.config import command_spec, split_command, url_spec
+from acptui.config import command_spec, expand_user, split_command, url_spec
 from acptui.recent import RecentSession  # noqa: TC001
 from acptui.ui.render import pill
 
@@ -316,9 +315,7 @@ class AgentPicker(Screen[None]):
         def chosen(value: str | None) -> None:
             if not value:
                 return
-            path = Path(value)
-            with contextlib.suppress(RuntimeError):  # "~name" without such a user
-                path = path.expanduser()
+            path = expand_user(value)
             path = path if path.is_absolute() else Path(self.cwd) / path
             if not path.is_dir():
                 self.notify(f"Not a directory: {path}", severity="error")

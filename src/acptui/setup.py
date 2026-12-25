@@ -1,10 +1,10 @@
 """Building the session setup (MCP servers, system prompt, directories, options)."""
 
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from aclientp.schema.v2 import InitialConfigOptionBoolean, InitialConfigOptionId
 
+from acptui.config import expand_user
 from acptui.protocol.connection import SessionSetup
 
 
@@ -54,7 +54,7 @@ def build_setup(
     """Combine config file settings, the agent's options and command line overrides."""
     directories = [*settings.additional_directories, *additional_directories]
     return SessionSetup(
-        additional_directories=tuple(str(Path(d).expanduser().resolve()) for d in directories),
+        additional_directories=tuple(str(expand_user(d).resolve()) for d in directories),
         mcp_servers=tuple(server.to_schema() for server in settings.mcp_servers),
         system_prompt=system_prompt or settings.system_prompt,
         system_prompt_mode=system_prompt_mode or settings.system_prompt_mode,

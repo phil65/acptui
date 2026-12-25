@@ -3,7 +3,6 @@
 import base64
 from dataclasses import dataclass
 import mimetypes
-from pathlib import Path
 import re
 from typing import TYPE_CHECKING
 from urllib.parse import quote
@@ -18,11 +17,13 @@ from aclientp.schema.v2 import (
     TextResourceContents,
 )
 
+from acptui.config import expand_user
 from acptui.protocol.content import SHELL_URI_PREFIX
 
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
     from aclientp.schema.v2 import ContentBlock
 
@@ -72,11 +73,7 @@ def find_mentions(text: str) -> list[str]:
 def resolve_mention(cwd: Path, mention: str) -> Path | None:
     """The file a mention refers to, if it exists inside ``cwd``."""
     root = cwd.resolve()
-    try:
-        relative = Path(mention).expanduser()
-    except RuntimeError:  # "~name" without such a user: a file may still be called that
-        relative = Path(mention)
-    path = (root / relative).resolve()
+    path = (root / expand_user(mention)).resolve()  # a file may also be called "~name"
     if not path.is_relative_to(root) or not path.exists():
         return None
     return path
