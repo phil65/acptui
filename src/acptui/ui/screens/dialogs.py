@@ -21,7 +21,7 @@ from aclientp.schema.v2 import (
 from aclientp.schema.v2.base import is_set
 from textual import work
 from textual.binding import Binding
-from textual.containers import Vertical
+from textual.containers import Vertical, VerticalScroll
 from textual.content import Content
 from textual.screen import ModalScreen
 from textual.widgets import Input, Markdown, OptionList, Static
@@ -57,8 +57,11 @@ DIALOG_CSS = """
     }
     #dialog-title { text-style: bold; color: $accent; margin: 0 0 1 0; }
     #dialog-hint { color: $text-muted; }
-    OptionList { height: auto; max-height: 20; border: none; }
+    OptionList { height: auto; max-height: 60vh; border: none; }
 """
+
+MAX_EMPTY_PAGES = 20
+"""Maximum consecutive empty session pages to skip before giving up."""
 
 
 class SessionListScreen(ModalScreen[str | None]):
@@ -118,34 +121,42 @@ class SessionListScreen(ModalScreen[str | None]):
             if self.connection.supports_archive
             else None
         )
-        try:
-            response = await self.connection.list_sessions(self._cursor, archived=archived)
-        except (RequestError, ConnectionError, AgentError) as exc:
-            hint.update(Content(f"The agent cannot list sessions: {exc}"))
-            return
         if (
             options.option_count
             and options.get_option_at_index(options.option_count - 1).id == "more"
         ):
             options.remove_option("more")
-        for info in response.sessions:
-            known = info.session_id in self.sessions  # listed on an earlier page as well
-            self.sessions[info.session_id] = info
-            title = info.title if is_set(info.title) and info.title else info.session_id
-            updated = info.updated_at if is_set(info.updated_at) and info.updated_at else ""
-            flag = "  [archived]" if is_set(info.archived) and info.archived else ""
-            label = Content.assemble(
-                (title, "bold"),
-                (flag, "$text-warning"),
-                ("\n  " + updated[:19].replace("T", " "), "$text-muted"),
-            )
-            if known:
-                options.replace_option_prompt(f"s:{info.session_id}", label)
-            else:
-                options.add_option(Option(label, id=f"s:{info.session_id}"))
-        cursor = response.next_cursor if is_set(response.next_cursor) else None
-        self._cursor = cursor
-        if cursor is not None and response.sessions:
+        added = 0
+        pages = 0
+        while True:
+            prev_cursor = self._cursor
+            try:
+                response = await self.connection.list_sessions(self._cursor, archived=archived)
+            except (RequestError, ConnectionError, AgentError) as exc:
+                hint.update(Content(f"The agent cannot list sessions: {exc}"))
+                return
+            pages += 1
+            for info in response.sessions:
+                known = info.session_id in self.sessions  # listed on an earlier page as well
+                self.sessions[info.session_id] = info
+                title = info.title if is_set(info.title) and info.title else info.session_id
+                updated = info.updated_at if is_set(info.updated_at) and info.updated_at else ""
+                flag = "  [archived]" if is_set(info.archived) and info.archived else ""
+                label = Content.assemble(
+                    (title, "bold"),
+                    (flag, "$text-warning"),
+                    ("\n  " + updated[:19].replace("T", " "), "$text-muted"),
+                )
+                if known:
+                    options.replace_option_prompt(f"s:{info.session_id}", label)
+                else:
+                    options.add_option(Option(label, id=f"s:{info.session_id}"))
+                added += 1
+            cursor = response.next_cursor if is_set(response.next_cursor) else None
+            self._cursor = cursor
+            if added or cursor is None or cursor == prev_cursor or pages >= MAX_EMPTY_PAGES:
+                break
+        if self._cursor is not None and added:
             options.add_option(Option(Content("… load more").stylize("$text-muted"), id="more"))
         hint.update(self._hint() if self.sessions else "No sessions for this directory.")
         if options.highlighted is None and options.option_count:
@@ -460,8 +471,9 @@ class ConfigScreen(ModalScreen[ConfigChoice | None]):
     DEFAULT_CSS = (
         "ConfigScreen {"
         + DIALOG_CSS
-        + """ #config-description {
-            height: auto; max-height: 10; margin: 1 0 0 0; padding: 0;
+        + """ OptionList { max-height: 40vh; }
+        #config-description {
+            height: auto; max-height: 25vh; margin: 1 0 0 0; padding: 0;
             background: transparent; color: $text-muted;
         } }"""
     )
@@ -685,8 +697,9 @@ class LoginScreen(ModalScreen[str | None]):
     DEFAULT_CSS = (
         "LoginScreen {"
         + DIALOG_CSS
-        + """ #login-description {
-            height: auto; max-height: 12; margin: 1 0 0 0; padding: 0; background: transparent;
+        + """ OptionList { max-height: 40vh; }
+        #login-description {
+            height: auto; max-height: 25vh; margin: 1 0 0 0; padding: 0; background: transparent;
         } }"""
     )
     BINDINGS: ClassVar = [Binding("escape", "dismiss_none", "Close")]
@@ -804,13 +817,18 @@ class HelpScreen(ModalScreen[None]):
     DEFAULT_CSS = (
         "HelpScreen {"
         + DIALOG_CSS
-        + " #dialog { max-width: 90; } Markdown { height: auto; max-height: 40; margin: 0; } }"
+        + """ #dialog { max-width: 90; }
+        #help-scroll { height: auto; max-height: 75vh; scrollbar-size-vertical: 1; }
+        Markdown { height: auto; margin: 0; } }"""
     )
     BINDINGS: ClassVar = [Binding("escape,f1,q", "dismiss_help", "Close")]
 
     def compose(self) -> ComposeResult:
-        with Vertical(id="dialog"):
+        with Vertical(id="dialog"), VerticalScroll(id="help-scroll"):
             yield Markdown(HELP)
+
+    def on_mount(self) -> None:
+        self.query_one("#help-scroll", VerticalScroll).focus()
 
     def action_dismiss_help(self) -> None:
         """Close."""

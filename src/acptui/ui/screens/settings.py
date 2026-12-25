@@ -155,7 +155,7 @@ class SettingsChanged(Message):
 class SettingsScreen(ModalScreen[None]):
     """Change and save settings; ``enter`` cycles a value (themes: a list)."""
 
-    DEFAULT_CSS = "SettingsScreen {" + DIALOG_CSS + " OptionList { max-height: 30; } }"
+    DEFAULT_CSS = "SettingsScreen {" + DIALOG_CSS + "}"
     BINDINGS: ClassVar = [Binding("escape", "back", "Back")]
 
     def __init__(self, settings: Settings, path: Path, themes: list[str]) -> None:

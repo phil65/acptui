@@ -209,3 +209,38 @@ async def test_a_notice_with_an_unknown_severity_is_shown(
         assert "Custom" in str(custom.render())
         assert not custom.has_class("-error")
         assert broken.has_class("-error")
+
+
+async def test_long_tool_output_scrolls_and_expands_when_maximized(
+    demo_spec: AgentSpec, workdir: Path
+) -> None:
+    """#24: long tool text is scrollable and loses its 30-row cap when maximized."""
+    from textual.containers import VerticalScroll
+
+    from acptui.ui.widgets.blocks import ToolCallView
+
+    app = AcpTui(Settings(), workdir, demo_spec)
+    async with app.run_test(size=(100, 50)) as pilot:
+        screen = await connected(pilot, app)
+        lines = "\n".join(f"test {i} ... ok" for i in range(1, 45)) + "\nFAILED at line 45"
+        updates(
+            screen,
+            {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "long-out",
+                "kind": "execute",
+                "title": "Run tests",
+                "status": "completed",
+                "content": [{"type": "content", "content": {"type": "text", "text": lines}}],
+            },
+        )
+        await until(pilot, lambda: bool(screen.query(ToolCallView)))
+        await pilot.pause(0.1)
+        tool = screen.query_one(ToolCallView)
+        scroller = tool.query_one(".tool-text-scroll", VerticalScroll)
+        assert scroller.region.height == 30
+        assert scroller.max_scroll_y > 0
+        # Maximizing removes the 30-row height limit so the full output can be seen
+        screen.maximize(tool, container=False)
+        await pilot.pause(0.1)
+        assert scroller.region.height > 30

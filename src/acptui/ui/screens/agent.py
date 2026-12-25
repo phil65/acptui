@@ -10,6 +10,7 @@ import shlex
 import time
 from typing import TYPE_CHECKING, ClassVar
 
+from textual import work
 from textual.app import SuspendNotSupported
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
@@ -138,6 +139,7 @@ class AgentDetailsScreen(ModalScreen[str | None]):
         style = "$text-success" if probe.v2 else "$text-warning"
         return Content.assemble(("tested: ", "$text-muted"), (probe.summary, style), f"  ({when})")
 
+    @work(exclusive=True)
     async def action_test_v2(self) -> None:
         """Run ``initialize`` once against the agent and show the protocol it negotiated."""
         panel = self.query_one("#probe", Static)
@@ -146,7 +148,8 @@ class AgentDetailsScreen(ModalScreen[str | None]):
         ProbeResults().save(result)
         self.probe = result
         self.tested = True
-        panel.update(self._probe_text())
+        if self.is_mounted:
+            panel.update(self._probe_text())
 
     def _pin_label(self) -> str:
         return "Unpin (p)" if self.pinned else "Pin to top (p)"
