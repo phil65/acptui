@@ -1,7 +1,8 @@
 """The base of dialogs that answer an agent request (permission, elicitation)."""
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
+from textual.binding import Binding
 from textual.screen import ModalScreen
 
 
@@ -19,6 +20,13 @@ class RequestDialog[T](ModalScreen[T]):
     touching other screens: right away if it is on top, else once it is on top again
     (another screen over it, or its tab is in the background).
     """
+
+    BINDINGS: ClassVar = [
+        Binding("alt+left", "app.next_tab(-1)", show=False),
+        Binding("alt+right", "app.next_tab(1)", show=False),
+        Binding("ctrl+s", "app.sessions", show=False),
+        Binding("ctrl+t", "app.new_tab", show=False),
+    ]
 
     def __init__(self) -> None:
         super().__init__()

@@ -77,6 +77,8 @@ async def _run_live(base_url: str, token: str, *, label: str) -> None:
 def _resolve_credentials(
     env: str | None, url: str | None, token: str | None
 ) -> tuple[str, str, str]:
+    if bool(url) != bool(token):
+        raise SystemExit("--url and --token must be passed together.")
     if url and token:
         return url, token, url
 

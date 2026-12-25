@@ -123,3 +123,121 @@ async def test_the_picker_changes_the_directory(demo_spec: AgentSpec, workdir: P
         app.screen.query_one(Input).value = "nope"
         await pilot.press("enter")
         assert picker.cwd == str((workdir / "src").resolve())  # not a directory: unchanged
+
+
+async def test_picker_escape_returns_to_origin_tab_and_dialog_allows_tab_keys(
+    demo_spec: AgentSpec, workdir: Path
+) -> None:
+    """#51: escape in picker goes back to the tab you came from; tab keys work over dialogs."""
+    from aclientp.schema.v2 import (
+        CommandPermissionSubject,
+        PermissionOption,
+        RequestPermissionRequest,
+    )
+
+    app = AcpTui(Settings(), workdir, demo_spec)
+    async with app.run_test(size=SIZE) as pilot:
+        first = app.tabs["session-1"]
+        await ready(pilot, first)
+        second = app.open_tab(demo_spec)
+        await ready(pilot, second)
+        third = app.open_tab(demo_spec)
+        await ready(pilot, third)
+        app.switch_tab("session-1")
+        assert app.screen is first
+
+        # ctrl+t from tab 1, then escape -> returns to tab 1 (not tab 3)
+        await pilot.press("ctrl+t")
+        assert isinstance(app.screen, AgentPicker)
+        await pilot.press("escape")
+        assert app.screen is first
+
+        # Open a permission dialog on tab 1, then switch to tab 2 with alt+right
+        assert first.state is not None
+        req = RequestPermissionRequest(
+            session_id=first.state.session_id,
+            title="Run ls?",
+            subject=CommandPermissionSubject(command="ls", cwd=str(workdir)),
+            options=[PermissionOption(option_id="y", name="Yes", kind="allow_once")],
+        )
+        import asyncio
+
+        task = asyncio.create_task(first.request_permission(req))
+        await until(pilot, lambda: isinstance(app.screen, PermissionScreen))
+        await pilot.press("alt+right")
+        await until(pilot, lambda: app.screen is second)
+        await pilot.press("alt+left")
+        await until(pilot, lambda: isinstance(app.screen, PermissionScreen))
+        await pilot.press("1")
+        await asyncio.wait_for(task, 5)
+
+
+async def test_expand_thoughts_setting_updates_open_tab_conversation(
+    demo_spec: AgentSpec, workdir: Path
+) -> None:
+    """#50: changing expand_thoughts in settings updates open tabs' ConversationView."""
+    from acptui.ui.screens.settings import SettingsChanged
+
+    app = AcpTui(Settings(expand_thoughts=False), workdir, demo_spec)
+    async with app.run_test(size=SIZE) as pilot:
+        first = app.tabs["session-1"]
+        await ready(pilot, first)
+        assert not first.conversation.expand_thoughts
+        app.on_settings_changed(SettingsChanged(Settings(expand_thoughts=True), "expand_thoughts"))
+        assert first.expand_thoughts is True
+        assert first.conversation.expand_thoughts is True
+
+
+async def test_recent_session_resume_for_remote_and_custom_command(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#44: remote recent session skips local dir check; custom command keeps full command."""
+    from acptui.recent import RecentSession
+
+    opened: list[tuple[AgentSpec, object, str | None]] = []
+
+    app = AcpTui(Settings(), workdir)
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.pause(0.1)
+
+        def fake_open_tab(
+            spec: AgentSpec,
+            cwd: Path | None = None,
+            *,
+            resume_id: str | None = None,
+            setup: object = None,
+            focus: bool = True,
+        ):
+            opened.append((spec, cwd, resume_id))
+
+        monkeypatch.setattr(app, "open_tab", fake_open_tab)
+
+        # 1) Remote session with a directory that does not exist locally
+        remote = RecentSession(
+            agent_id="wss://agent.example/acp",
+            agent_name="remote",
+            command=(),
+            url="wss://agent.example/acp",
+            session_id="rem-1",
+            cwd="/srv/only-on-remote",
+            title="Remote",
+        )
+        app.on_agent_picker_resume(AgentPicker.Resume(remote))
+        assert len(opened) == 1
+        assert opened[0][0].url == "wss://agent.example/acp"
+        assert str(opened[0][1]) == "/srv/only-on-remote"
+        assert opened[0][2] == "rem-1"
+
+        # 2) Custom command whose basename collides with a registry agent ("goose")
+        custom = RecentSession(
+            agent_id="goose",
+            agent_name="goose",
+            command=("/opt/bin/goose", "acp", "--profile", "work"),
+            url=None,
+            session_id="cust-1",
+            cwd=str(workdir),
+            title="Custom",
+        )
+        app.on_agent_picker_resume(AgentPicker.Resume(custom))
+        assert len(opened) == 2
+        assert opened[1][0].command == ("/opt/bin/goose", "acp", "--profile", "work")
