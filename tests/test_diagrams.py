@@ -1,7 +1,7 @@
 """Mermaid fences drawn as diagrams: closure, mode resolution, drawing, the fence widget."""
 
-import sys
-import traceback
+import faulthandler
+import tempfile
 from typing import TYPE_CHECKING, Any
 
 from PIL import Image
@@ -243,11 +243,18 @@ async def _shown(pilot: Pilot[None], fence: MermaidFence, shown: DrawMode) -> No
     try:
         await until(pilot, lambda: fence.shown == shown)
     except TimeoutError:
-        frames = sys._current_frames().values()
-        stacks = "\n".join("".join(traceback.format_stack(frame, limit=6)) for frame in frames)
+        with tempfile.TemporaryFile("w+") as dump:  # Of one moment, unlike sys._current_frames()
+            faulthandler.dump_traceback(dump)
+            dump.seek(0)
+            stacks = dump.read()
+        later = ""
+        try:
+            await until(pilot, lambda: fence.shown == shown, timeout=10)
+            later = "but it was shown after the dump; "
+        except TimeoutError:
+            pass
         note = fence.query_one(".diagram-note", Static).content
-        state = f"{fence.is_attached=} {fence.size=} {fence.wanted()=} {fence._pending=}"
-        pytest.fail(f"{fence.shown=}, not {shown}: {note=} {state}\n{stacks}")
+        pytest.fail(f"{fence.shown=}, not {shown}: {later}{note=} {fence.wanted()=}\n{stacks}")
 
 
 async def test_a_diagram_is_drawn_once_its_fence_is_closed() -> None:
