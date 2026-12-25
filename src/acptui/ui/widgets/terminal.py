@@ -52,7 +52,7 @@ class TerminalView(Vertical):
             self.terminal_id = terminal_id
 
     def __init__(self, terminal: TerminalState) -> None:
-        super().__init__(classes=f"terminal-{terminal.terminal_id}")
+        super().__init__()
         self.terminal = terminal
         self._dirty = False
 

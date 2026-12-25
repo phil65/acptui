@@ -679,7 +679,9 @@ class NoticeView(Static):
     """
 
     def __init__(self, entry: NoticeEntry) -> None:
-        super().__init__(classes=f"-{entry.severity}")
+        # An agent may send other severities; they look like "info".
+        known = entry.severity in {"warning", "error"}
+        super().__init__(classes=f"-{entry.severity}" if known else None)
         self.entry = entry
         text = Content.assemble((entry.title, "bold"))
         if entry.description:
