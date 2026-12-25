@@ -126,6 +126,7 @@ class SessionListScreen(ModalScreen[str | None]):
             and options.get_option_at_index(options.option_count - 1).id == "more"
         ):
             options.remove_option("more")
+        more = Option(Content("… load more").stylize("$text-muted"), id="more")
         added = 0
         pages = 0
         while True:
@@ -134,6 +135,8 @@ class SessionListScreen(ModalScreen[str | None]):
                 response = await self.connection.list_sessions(self._cursor, archived=archived)
             except (RequestError, ConnectionError, AgentError) as exc:
                 hint.update(Content(f"The agent cannot list sessions: {exc}"))
+                if self._cursor is not None:  # to try this page again
+                    options.add_option(more)
                 return
             pages += 1
             for info in response.sessions:
@@ -157,7 +160,7 @@ class SessionListScreen(ModalScreen[str | None]):
             if added or cursor is None or cursor == prev_cursor or pages >= MAX_EMPTY_PAGES:
                 break
         if self._cursor is not None and added:
-            options.add_option(Option(Content("… load more").stylize("$text-muted"), id="more"))
+            options.add_option(more)
         hint.update(self._hint() if self.sessions else "No sessions for this directory.")
         if options.highlighted is None and options.option_count:
             options.highlighted = 0
