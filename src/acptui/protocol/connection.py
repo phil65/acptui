@@ -542,10 +542,19 @@ class AgentConnection:
             system_prompt = SystemPrompt(mode=mode, content=[TextContent(text=setup.system_prompt)])
         return _SetupFields(directories, servers, system_prompt, list(setup.config_options))
 
+    @property
+    def _sent_cwd(self) -> str:
+        """The working directory as the agent knows it.
+
+        On Windows, a path on another machine (``/srv/app``) is a path without a drive here.
+        """
+        is_remote = self.spec.url is not None and not self.cwd.drive
+        return self.cwd.as_posix() if is_remote else str(self.cwd)
+
     async def new_session(self, setup: SessionSetup | None = None) -> NewSessionResponse:
         """Create a session in the working directory."""
         fields = self._setup_fields(setup or SessionSetup())
-        request = NewSessionRequest(cwd=str(self.cwd), mcp_servers=fields.mcp_servers)
+        request = NewSessionRequest(cwd=self._sent_cwd, mcp_servers=fields.mcp_servers)
         _apply_setup(request, fields)
         return await self.connection.new_session(request)
 
@@ -556,7 +565,7 @@ class AgentConnection:
         fields = self._setup_fields(setup or SessionSetup())
         request = ResumeSessionRequest(
             session_id=session_id,
-            cwd=str(self.cwd),
+            cwd=self._sent_cwd,
             replay_from=ReplayFromStart() if replay else None,
             mcp_servers=fields.mcp_servers,
         )
@@ -570,7 +579,7 @@ class AgentConnection:
         fields = self._setup_fields(setup or SessionSetup())
         request = ForkSessionRequest(
             session_id=session_id,
-            cwd=str(self.cwd),
+            cwd=self._sent_cwd,
             cursor_id=cursor_id,
             mcp_servers=fields.mcp_servers,
         )
@@ -590,7 +599,7 @@ class AgentConnection:
         self, cursor: str | None = None, *, archived: str | None = None
     ) -> ListSessionsResponse:
         """List sessions of the working directory (``archived``: exclude, include, only)."""
-        request = ListSessionsRequest(cwd=str(self.cwd), cursor=cursor)
+        request = ListSessionsRequest(cwd=self._sent_cwd, cursor=cursor)
         if archived is not None:
             request.archived = archived
         return await self.connection.list_sessions(request)
@@ -617,7 +626,7 @@ class AgentConnection:
 
     async def session_options(self, session_id: str | None = None) -> SessionOptionsResponse:
         """Config options and commands a session would start with."""
-        request = SessionOptionsRequest(cwd=str(self.cwd), session_id=session_id)
+        request = SessionOptionsRequest(cwd=self._sent_cwd, session_id=session_id)
         return await self.connection.session_options(request)
 
     async def set_title(self, session_id: str, title: str) -> str:

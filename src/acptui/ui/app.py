@@ -489,17 +489,15 @@ class AcpTui(App[None]):
 
     def on_agent_picker_resume(self, message: AgentPicker.Resume) -> None:
         session = message.session
-        spec: AgentSpec | None = None
+        spec = self.settings.find_agent(session.agent_id)
         if session.url is not None:
-            spec = url_spec(session.url)
-        else:
-            known = self.settings.find_agent(session.agent_id)
-            if known is not None and (not session.command or session.agent_name == known.name):
-                spec = known
-            elif session.command:
-                spec = command_spec(session.command)
-            elif known is not None:
-                spec = known
+            if spec is None or spec.url is None:  # else it has the headers, too
+                spec = url_spec(session.url)
+        elif session.command:
+            # A command has the name (and id) of its program, which may be another agent's id.
+            ad_hoc = command_spec(session.command)
+            if spec is None or session.agent_name == ad_hoc.name != spec.name:
+                spec = ad_hoc
         if spec is None:
             self.notify(f"Unknown agent {session.agent_id!r}", severity="error")
             return
@@ -507,7 +505,7 @@ class AcpTui(App[None]):
         if session.url is None and not cwd.is_dir():
             self.notify(f"The directory is gone: {cwd}", severity="error")
             return
-        self.open_tab(spec, cwd, resume_id=session.session_id)
+        self.open_tab(spec, cwd, resume_id=session.session_id, setup=self._first_setup(spec))
 
     def on_agent_picker_back(self) -> None:
         if self._tab_before_picker is not None and self._tab_before_picker in self.tabs:
@@ -533,11 +531,13 @@ class AcpTui(App[None]):
 
     def on_agent_picker_picked(self, message: AgentPicker.Picked) -> None:
         self.spec = message.spec
-        setup: SessionSetup | None = None
-        if self._pending_setup_factory is not None:
-            factory, self._pending_setup_factory = self._pending_setup_factory, None
-            setup = factory(message.spec)
-        self.open_tab(message.spec, Path(message.cwd) if message.cwd else None, setup=setup)
+        cwd = Path(message.cwd) if message.cwd else None
+        self.open_tab(message.spec, cwd, setup=self._first_setup(message.spec))
+
+    def _first_setup(self, spec: AgentSpec) -> SessionSetup | None:
+        """The setup from the command line, for the first agent started from the picker."""
+        factory, self._pending_setup_factory = self._pending_setup_factory, None
+        return factory(spec) if factory is not None else None
 
     # --- Settings ---------------------------------------------------------------------
 

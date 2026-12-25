@@ -4,6 +4,7 @@ import sys
 import time
 from typing import TYPE_CHECKING
 
+from aclientp.exceptions import RequestError
 from aclientp.schema.v2 import (
     ElicitationSchema,
     FormElicitationRequest,
@@ -101,6 +102,40 @@ async def test_session_list_skips_empty_first_page_with_cursor(
         app.push_screen(listing)
         await until(pilot, lambda: "s-from-page-2" in listing.sessions)
         assert listing.query_one("#sessions", OptionList).option_count == 1
+
+
+async def test_session_list_can_load_a_page_again_after_an_error(
+    demo_spec: AgentSpec, workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = AcpTui(Settings(), workdir, demo_spec)
+    async with app.run_test(size=(100, 30)) as pilot:
+        screen = await connected(pilot, app)
+        assert screen.connection is not None
+        answers = [
+            ListSessionsResponse(
+                sessions=[SessionInfo(session_id="s-1", cwd=str(workdir))], next_cursor="page-2"
+            ),
+            RequestError(-32603, "try again"),
+            ListSessionsResponse(sessions=[SessionInfo(session_id="s-2", cwd=str(workdir))]),
+        ]
+
+        async def fake_list(cursor: str | None = None, *, archived: str | None = None):
+            if isinstance(answer := answers.pop(0), RequestError):
+                raise answer
+            return answer
+
+        monkeypatch.setattr(screen.connection, "list_sessions", fake_list)
+        listing = SessionListScreen(screen.connection)
+        app.push_screen(listing)
+
+        def listed() -> list[str | None]:
+            return [option.id for option in listing.query_one("#sessions", OptionList).options]
+
+        await until(pilot, lambda: listing.is_mounted and listed() == ["s:s-1", "more"])
+        await pilot.press("down", "enter")
+        await until(pilot, lambda: len(answers) == 1 and listed() == ["s:s-1", "more"])
+        await pilot.press("end", "enter")
+        await until(pilot, lambda: listed() == ["s:s-1", "s:s-2"])
 
 
 async def test_agent_details_test_v2_does_not_block_escape(workdir: Path) -> None:

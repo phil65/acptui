@@ -200,6 +200,30 @@ async def test_new_session_failure_keeps_old_session_open_and_retries_after_logi
         assert old_id in closed
 
 
+async def test_new_session_failing_during_a_resume_goes_back_to_the_session_before(
+    demo_spec: AgentSpec, workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``ctrl+n`` cancels the resume: its half-loaded session takes no prompts."""
+    app = AcpTui(Settings(), workdir, demo_spec)
+    async with app.run_test(size=SIZE) as pilot:
+        screen = await connected(pilot, app)
+        assert screen.connection is not None
+        before = screen.state
+
+        async def slow_resume(session_id: str, *, setup: SessionSetup | None = None) -> None:
+            await asyncio.sleep(60)
+
+        async def refused_new(setup: SessionSetup | None = None) -> None:
+            raise RequestError(-32603, "no more sessions")
+
+        monkeypatch.setattr(screen.connection, "resume_session", slow_resume)
+        monkeypatch.setattr(screen.connection, "new_session", refused_new)
+        screen.run_worker(screen._resume("big"), group="session", exclusive=True)
+        await until(pilot, lambda: screen.state is not None and screen.state.replaying)
+        screen.action_new_session()
+        await until(pilot, lambda: screen.state is before)
+
+
 async def test_prompt_blocked_while_replaying(
     demo_spec: AgentSpec, workdir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

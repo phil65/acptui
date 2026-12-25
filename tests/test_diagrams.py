@@ -337,6 +337,9 @@ async def test_click_toggles_diagram_and_source() -> None:
 
 @needs_images
 async def test_image_mode_draws_an_image_on_the_fence_background() -> None:
+    # The first image of a process loads the fonts and blocks all threads meanwhile: about a
+    # minute on a fresh Windows runner, longer than the app may take below.
+    assert isinstance(draw_image(FLOW, dark=True), DiagramImage)
     set_diagram_mode("image")
     prepare("halfcell")
     app = MarkdownApp()
