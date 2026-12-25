@@ -241,3 +241,42 @@ async def test_recent_session_resume_for_remote_and_custom_command(
         app.on_agent_picker_resume(AgentPicker.Resume(custom))
         assert len(opened) == 2
         assert opened[1][0].command == ("/opt/bin/goose", "acp", "--profile", "work")
+
+
+async def test_recent_sessions_keep_the_configured_agent_and_the_options(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A configured agent keeps its headers and environment, also after it was renamed."""
+    from acptui.protocol.connection import SessionSetup
+    from acptui.recent import RecentSession
+
+    url = "wss://agent.example/acp"
+    settings = Settings.model_validate({
+        "agents": {
+            "corp": {"name": "Corp", "url": url, "headers": {"X-API-Key": "key"}},
+            "mine": {"name": "New name", "command": ["/opt/bin/agent"], "env": {"MODE": "x"}},
+        }
+    })
+    opened: list[tuple[AgentSpec, SessionSetup | None]] = []
+    setup = SessionSetup(system_prompt="Be brief")  # from the command line
+
+    def open_tab(
+        spec: AgentSpec,
+        cwd: Path | None = None,
+        *,
+        resume_id: str | None = None,
+        setup: SessionSetup | None = None,
+    ) -> None:
+        opened.append((spec, setup))
+
+    app = AcpTui(settings, workdir, setup_factory=lambda _: setup)
+    async with app.run_test(size=SIZE):
+        monkeypatch.setattr(app, "open_tab", open_tab)
+        remote = RecentSession("corp", "Corp", (), url, "s-1", "/srv/app")
+        app.on_agent_picker_resume(AgentPicker.Resume(remote))
+        renamed = RecentSession("mine", "Old name", ("/opt/bin/agent",), None, "s-2", str(workdir))
+        app.on_agent_picker_resume(AgentPicker.Resume(renamed))
+
+    assert opened[0][0].headers == {"X-API-Key": "key"}
+    assert opened[1][0].env == {"MODE": "x"}
+    assert [given for _, given in opened] == [setup, None]  # for the first agent
