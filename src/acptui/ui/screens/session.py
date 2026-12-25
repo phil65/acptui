@@ -680,6 +680,13 @@ class SessionScreen(Screen[None]):
             self.remember(state)
         return state
 
+    def _show_last_session(self) -> None:
+        """Go back to the session shown before a resume that did not work out."""
+        if (last := self._last_shown) is not None:
+            self._show_session(last.session_id, None, list(last.commands), state=last)
+        else:
+            self._show_no_session()
+
     def _show_no_session(self) -> None:
         self.state = None
         self.status.state = None
@@ -740,10 +747,7 @@ class SessionScreen(Screen[None]):
             if known is not None:
                 self.sessions[session_id] = known
             if self.state is state:
-                if (last := self._last_shown) is not None:
-                    self._show_session(last.session_id, None, list(last.commands), state=last)
-                else:
-                    self._show_no_session()
+                self._show_last_session()
             if exc.code == -32000:  # noqa: PLR2004 - authentication required
                 self._pending_after_login = ("resume", session_id, title)
                 self._session_error(exc)
@@ -1352,6 +1356,8 @@ class SessionScreen(Screen[None]):
         try:
             response = await connection.new_session(self.setup)
         except RequestError as exc:
+            if old is not None and old.replaying and self.state is old:
+                self._show_last_session()  # starting this cancelled the resume of ``old``
             if exc.code == -32000:  # noqa: PLR2004 - authentication required
                 self._pending_after_login = ("new", None, None)
             self._session_error(exc)
