@@ -16,7 +16,7 @@ from aclientp.schema.v2.base import is_set
 from promptantic.form import target_for
 from promptantic.textual import FormView
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.content import Content
 from textual.widgets import Button, Static
 
@@ -47,7 +47,8 @@ DIALOG_CSS = """
         padding: 0 1;
     }
     #message { text-style: bold; margin: 0 0 1 0; }
-    #fields { height: auto; max-height: 30; }
+    #form-body { height: auto; max-height: 70vh; scrollbar-size-vertical: 1; }
+    #fields { height: auto; }
     .label { margin: 1 0 0 0; }
     .help { color: $text-muted; }
     #errors { color: $text-error; height: auto; }
@@ -86,11 +87,14 @@ class FormElicitationScreen(RequestDialog["CreateElicitationResponse"]):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="dialog"):
-            yield Static(Content(self.schema.get("title") or "The agent needs input"), id="message")
-            yield Static(Content(self.request.message))
-            if description := self.schema.get("description"):
-                yield Static(Content(description), classes="help")
-            yield self.form
+            with VerticalScroll(id="form-body"):
+                yield Static(
+                    Content(self.schema.get("title") or "The agent needs input"), id="message"
+                )
+                yield Static(Content(self.request.message))
+                if description := self.schema.get("description"):
+                    yield Static(Content(description), classes="help")
+                yield self.form
             with Horizontal(id="buttons"):
                 yield Button("Submit", variant="success", id="submit", compact=True)
                 yield Button("Decline", variant="error", id="decline", compact=True)

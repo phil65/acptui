@@ -106,7 +106,7 @@ def usage_pages(state: QuotaState) -> list[str]:
 class QuotaScreen(ModalScreen[None]):
     """The agent's quota pools and meters; follows ``quota/status_update`` while open."""
 
-    DEFAULT_CSS = "QuotaScreen {" + DIALOG_CSS + "#quota { height: auto; max-height: 30; } }"
+    DEFAULT_CSS = "QuotaScreen {" + DIALOG_CSS + "#quota { height: auto; max-height: 65vh; } }"
     BINDINGS: ClassVar = [
         Binding("escape", "close", "Close"),
         Binding("r", "refresh_quota", "Refresh"),

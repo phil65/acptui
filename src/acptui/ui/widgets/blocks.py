@@ -18,7 +18,7 @@ from aclientp.schema.v2 import (
 from aclientp.schema.v2.base import is_set
 from rich.text import Text
 from textual.binding import Binding
-from textual.containers import Vertical
+from textual.containers import Vertical, VerticalScroll
 from textual.content import Content
 from textual.events import Click  # noqa: TC002
 from textual.message import Message
@@ -317,6 +317,11 @@ def _same_items(first: tuple[object, ...], second: tuple[object, ...]) -> bool:
     return len(first) == len(second) and all(a is b for a, b in zip(first, second, strict=True))
 
 
+def _tool_text_scroll(widget: Static) -> VerticalScroll:
+    """Wrap tool text in a bounded scroll container (expands when maximized)."""
+    return VerticalScroll(widget, classes="tool-text-scroll")
+
+
 def _text_widget(text: str) -> Widget:
     """A widget for tool output text: ANSI, Markdown or plain (guessed, as agents vary)."""
     lines = text.splitlines()
@@ -325,10 +330,10 @@ def _text_widget(text: str) -> Widget:
         note = f"\n… {len(lines) - MAX_TEXT_LINES} more lines"
         text = "\n".join(lines[:MAX_TEXT_LINES])
     if "\x1b[" in text:
-        return Static(Text.from_ansi(text + note), classes="tool-text")
+        return _tool_text_scroll(Static(Text.from_ansi(text + note), classes="tool-text"))
     if "```" in text or re.search(r"^#{1,6}\s", text, re.MULTILINE):
         return AgentMarkdown(text + note, classes="tool-markdown")
-    return Static(Content(text.rstrip("\n") + note), classes="tool-text")
+    return _tool_text_scroll(Static(Content(text.rstrip("\n") + note), classes="tool-text"))
 
 
 class ToolCallHeader(Static, can_focus=True):
@@ -387,7 +392,10 @@ class ToolCallView(Vertical):
         margin: 0 0 1 0;
         #tool-body { height: auto; padding: 0 0 0 3; }
         &.-collapsed #tool-body { display: none; }
-        .tool-text { height: auto; max-height: 30; color: $text-muted; }
+        .tool-text-scroll { height: auto; max-height: 30; scrollbar-size-vertical: 1; }
+        &.-maximized { height: 100%; overflow-y: auto; }
+        &.-maximized .tool-text-scroll { max-height: initial; }
+        .tool-text { height: auto; color: $text-muted; }
         .tool-markdown { height: auto; margin: 0; padding: 0; background: transparent; }
         .tool-locations { color: $text-muted; height: auto; }
     }
@@ -484,11 +492,17 @@ class ToolCallView(Vertical):
         if self.show_raw:
             if entry.raw_input is not None:
                 widgets.append(
-                    Static(Content("input: " + raw_json(entry.raw_input)), classes="tool-text")
+                    _tool_text_scroll(
+                        Static(Content("input: " + raw_json(entry.raw_input)), classes="tool-text")
+                    )
                 )
             if entry.raw_output is not None:
                 widgets.append(
-                    Static(Content("output: " + raw_json(entry.raw_output)), classes="tool-text")
+                    _tool_text_scroll(
+                        Static(
+                            Content("output: " + raw_json(entry.raw_output)), classes="tool-text"
+                        )
+                    )
                 )
         return widgets
 
@@ -512,7 +526,9 @@ class ToolCallView(Vertical):
                 label = child.display_title if child is not None else session_id
                 return Static(Content(f"↳ session: {label}"), classes="tool-locations")
             case _:
-                return Static(Content(raw_json(item.model_dump())), classes="tool-text")
+                return _tool_text_scroll(
+                    Static(Content(raw_json(item.model_dump())), classes="tool-text")
+                )
 
     def _block_widget(self, block: ContentBlock) -> Widget:
         match block:
