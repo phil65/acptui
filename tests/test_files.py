@@ -126,3 +126,25 @@ async def test_touched_files_are_marked(demo_spec: AgentSpec, workdir: Path) -> 
         await until(pilot, lambda: bool(workspace.children))
         src = next(node for node in workspace.children if str(node.label) == "src")
         assert tree.render_label(src, tree.rich_style, tree.rich_style).plain.endswith("●")
+
+
+def test_damaged_archive_and_non_utf8_files_do_not_crash_or_empty_listing(tmp_path: Path) -> None:
+    """#29: broken archive mention returns None; broken zip & Latin-1 files don't break listing."""
+    from acptui.files import Files
+    from acptui.protocol.prompt import PromptOptions
+
+    (tmp_path / "good.txt").write_text("hello", encoding="utf-8")
+    (tmp_path / "broken.zip").write_bytes(b"not a valid zip")
+    (tmp_path / "latin1.py").write_bytes(b"# caf\xe9\n")
+    (tmp_path / "latin1.md").write_bytes(b"# caf\xe9\n")
+
+    files = Files(tmp_path)
+    assert files.mention_block("broken.zip/x", PromptOptions(embedded_context=True)) is None
+
+    ws = files.root() / "workspace"
+    entries = {p.name: p.is_dir() for p in ws.iterdir()}
+    assert set(entries) == {"good.txt", "broken.zip", "latin1.py", "latin1.md"}
+    assert entries["good.txt"] is False
+    assert entries["broken.zip"] is False
+    assert entries["latin1.py"] is False
+    assert entries["latin1.md"] is False

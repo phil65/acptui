@@ -48,6 +48,83 @@ def test_markdown_export_of_a_shell_command_with_backticks() -> None:
     assert text.startswith("**Shell:** `` $ echo `date` ``\n\n```\ntoday\n```")
 
 
+def test_export_and_copy_include_terminal_output_and_plain_shell_output() -> None:
+    """#40: export and block_text include terminal output and strip ANSI from shell output."""
+    import base64
+
+    from aclientp.schema.v2 import (
+        Terminal,
+        TerminalExitStatus,
+        TerminalOutputChunk,
+        TerminalUpdate,
+        ToolCallSessionUpdate,
+    )
+
+    from acptui.protocol.state import SessionState, ShellEntry, ToolCallEntry
+    from acptui.shell import ShellCommand
+    from acptui.ui.block_actions import block_text
+    from acptui.ui.widgets.blocks import ToolCallView
+    from acptui.ui.widgets.terminal import ShellView
+
+    state = SessionState("s1", "/work")
+    state.apply(
+        TerminalUpdate(
+            terminal_id="t1",
+            command="pytest -q",
+            exit_status=TerminalExitStatus(exit_code=0),
+        )
+    )
+    state.apply(
+        TerminalOutputChunk(
+            terminal_id="t1",
+            data=base64.b64encode(b"\x1b[32m3 passed\x1b[0m\n").decode(),
+        )
+    )
+    state.apply(
+        ToolCallSessionUpdate(
+            tool_call_id="call1",
+            title="Run tests",
+            kind="execute",
+            status="completed",
+            content=[Terminal(terminal_id="t1")],
+        )
+    )
+    shell_cmd = ShellCommand(
+        "ls --color",
+        "/work",
+        bytearray(
+            b"\x1b[31mred.txt\x1b[0m\r\n" + b"".join(f"line {i}\n".encode() for i in range(60))
+        ),
+        exit_code=0,
+    )
+    state.add_shell_command(shell_cmd)
+
+    md = session_markdown(state, "Demo")
+    assert "$ pytest -q" in md
+    assert "3 passed" in md
+    assert "exit 0" in md
+    assert "\x1b[" not in md
+    assert "red.txt" in md
+
+    tool_entry = next(e for e in state.entries if isinstance(e, ToolCallEntry))
+    tool_view = ToolCallView(tool_entry, state, "auto")
+    copied_tool = block_text(tool_view)
+    assert "Run tests" in copied_tool
+    assert "$ pytest -q" in copied_tool
+    assert "3 passed" in copied_tool
+    assert "exit 0" in copied_tool
+
+    shell_entry = next(e for e in state.entries if isinstance(e, ShellEntry))
+    shell_view = ShellView(shell_entry, "/work")
+    copied_shell = block_text(shell_view)
+    assert "$ ls --color" in copied_shell
+    assert "red.txt" in copied_shell
+    assert "line 0" in copied_shell
+    assert "line 59" in copied_shell
+    assert "\x1b[" not in copied_shell
+    assert "▌" not in copied_shell
+
+
 def test_markdown_export_of_every_entry_kind() -> None:
     from aclientp.schema.v2 import (
         AgentThought,
