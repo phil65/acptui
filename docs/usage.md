@@ -97,7 +97,7 @@ with the pool's link.
 | `/` | Complete the agent's commands and skills |
 | `@` | Complete a path; the file is attached to the prompt |
 | `tab` (empty prompt) | Take the agent's suggested next prompt |
-| `up` / `down` | Prompt history (kept across sessions; `history = false` turns that off) |
+| `up` / `down` | Prompt history, from the first / last line of the text; `down` past the newest entry brings back what you were writing (kept across sessions; `history = false` turns that off) |
 | `escape` | Cancel the turn (messages waiting to be inserted still go next) |
 | `enter` (agent working) | Steer: the agent takes the message in at its next safe point, in the same turn (queues when the agent can queue but not steer) |
 | `tab` (agent working, text in the prompt) | Queue: the message waits for the turn to end and starts the next one |

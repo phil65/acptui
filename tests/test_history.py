@@ -1,18 +1,21 @@
 """The prompt history file."""
 
+from pathlib import Path
 from typing import TYPE_CHECKING
+
+from textual.app import App
 
 from acptui import history as history_module
 from acptui.config import Settings
 from acptui.history import History
 from acptui.ui.app import AcpTui
+from acptui.ui.widgets.prompt import PromptInput
 from tests.test_app import SIZE, connected, send, session, stop_reason, until
 
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     import pytest
+    from textual.app import ComposeResult
 
     from acptui.config import AgentSpec
 
@@ -71,3 +74,44 @@ async def test_history_outlives_the_app(demo_spec: AgentSpec, workdir: Path) -> 
     async with off.run_test(size=SIZE) as pilot:
         await connected(pilot, off)
         assert session(off).prompt.prompt_history == []
+
+
+class _PromptApp(App[None]):
+    def compose(self) -> ComposeResult:
+        yield PromptInput(Path.cwd())
+
+
+async def test_browsing_the_history_keeps_the_unfinished_text() -> None:
+    app = _PromptApp()
+    async with app.run_test(size=(60, 20)) as pilot:
+        prompt = app.query_one(PromptInput)
+        prompt.prompt_history = ["older", "newer"]
+        prompt.focus()
+        await pilot.press(*"draft", "up")
+        assert prompt.text == "newer"
+        await pilot.press("up")
+        assert prompt.text == "older"
+        await pilot.press("down", "down")
+        assert prompt.text == "draft"
+        assert prompt.cursor_location == (0, 5)
+
+
+async def test_the_history_opens_from_the_first_visual_line() -> None:
+    app = _PromptApp()
+    async with app.run_test(size=(30, 20)) as pilot:
+        prompt = app.query_one(PromptInput)
+        prompt.prompt_history = ["old prompt"]
+        prompt.focus()
+        text = "a paragraph that wraps " * 4
+        prompt.load_text(text)
+        prompt.move_cursor(prompt.document.end)
+        await pilot.pause()
+        height = prompt.wrapped_document.height
+        assert height > 1
+
+        await pilot.press(*["up"] * (height - 1))
+        assert prompt.text == text
+        await pilot.press("up")
+        assert prompt.text == "old prompt"
+        await pilot.press("down")
+        assert prompt.text == text
