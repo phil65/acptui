@@ -44,7 +44,7 @@ class History:
     def load(self) -> list[HistoryEntry]:
         """All entries, oldest first (unreadable lines are skipped)."""
         try:
-            lines = self.path.read_text(encoding="utf-8").splitlines()
+            lines = self.path.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
             return []
         entries: list[HistoryEntry] = []
@@ -87,6 +87,6 @@ class History:
         return True
 
     def _trim(self) -> None:
-        lines = self.path.read_text(encoding="utf-8").splitlines()
+        lines = self.path.read_text(encoding="utf-8", errors="replace").splitlines()
         if len(lines) > 2 * MAX_ENTRIES:
             self.path.write_text("\n".join(lines[-MAX_ENTRIES:]) + "\n", encoding="utf-8")

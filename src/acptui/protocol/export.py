@@ -6,7 +6,14 @@ notices) are escaped; tool output and shell output go into code fences.
 
 from typing import TYPE_CHECKING
 
-from aclientp.schema.v2 import Content as ToolContent, Diff, PlanItems, PlanMarkdown, TextContent
+from aclientp.schema.v2 import (
+    Content as ToolContent,
+    Diff,
+    PlanItems,
+    PlanMarkdown,
+    Terminal,
+    TextContent,
+)
 from aclientp.schema.v2.base import is_set
 
 from acptui.protocol.content import code_span, content_markdown, escape_markdown
@@ -20,10 +27,25 @@ from acptui.protocol.state import (
     ToolCallEntry,
     blocks_text,
 )
+from acptui.shell import plain_text
 
 
 if TYPE_CHECKING:
-    from acptui.protocol.state import Entry, SessionState
+    from collections.abc import Mapping
+
+    from acptui.protocol.state import Entry, SessionState, TerminalState
+
+
+def terminal_status_label(terminal: TerminalState) -> str:
+    """Short status text for a terminal (``running``, ``exit 0``, ``signal TERM``, ...)."""
+    status = terminal.exit_status
+    if status is None:
+        return "running"
+    code = status.exit_code if is_set(status.exit_code) else None
+    signal = status.signal if is_set(status.signal) else None
+    if signal:
+        return f"signal {signal}"
+    return f"exit {code}" if code is not None else "exited"
 
 
 def fence(text: str, language: str = "") -> str:
@@ -41,7 +63,9 @@ def quote(text: str) -> str:
     return "\n".join(f"> {line}" if line else ">" for line in text.strip().splitlines())
 
 
-def entry_markdown(entry: Entry, cwd: str) -> str:  # noqa: PLR0911
+def entry_markdown(  # noqa: PLR0911
+    entry: Entry, cwd: str, terminals: Mapping[str, TerminalState] | None = None
+) -> str:
     """One timeline entry as Markdown."""
     match entry:
         case MessageEntry(role="user"):
@@ -62,6 +86,13 @@ def entry_markdown(entry: Entry, cwd: str) -> str:  # noqa: PLR0911
                         parts.append(content_markdown([block], cwd).strip())
                     case Diff(patch=patch) if is_set(patch) and patch is not None:
                         parts.append(fence(patch.text, "diff"))
+                    case Terminal(terminal_id=terminal_id):
+                        terminal = terminals.get(terminal_id) if terminals is not None else None
+                        if terminal is not None:
+                            cmd = terminal.command or terminal_id
+                            header = f"{code_span(f'$ {cmd}')} ({terminal_status_label(terminal)})"
+                            output = plain_text(bytes(terminal.output))
+                            parts.append(f"{header}\n\n{fence(output)}" if output else header)
                     case _:
                         pass
             return "\n\n".join(part for part in parts if part)
@@ -92,7 +123,7 @@ def entry_markdown(entry: Entry, cwd: str) -> str:  # noqa: PLR0911
             text = f"**Subagent:** {escape_markdown(entry.display_title)}"
             return text + (f"\n\n{entry.description}" if entry.description else "")
         case ShellEntry(command=command):
-            output = command.output.decode("utf-8", errors="replace")
+            output = plain_text(bytes(command.output))
             return f"**Shell:** {code_span(f'$ {command.command}')}\n\n" + fence(output)
 
 
@@ -102,5 +133,8 @@ def session_markdown(state: SessionState, agent: str) -> str:
     head = (
         f"# {escape_markdown(title)}\n\n*{escape_markdown(agent)} · {escape_markdown(state.cwd)}*"
     )
-    parts = [head, *(entry_markdown(entry, state.cwd) for entry in state.entries)]
+    parts = [
+        head,
+        *(entry_markdown(entry, state.cwd, state.terminals) for entry in state.entries),
+    ]
     return "\n\n".join(part for part in parts if part.strip()) + "\n"

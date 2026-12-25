@@ -9,12 +9,14 @@ anything else the text it shows.
 import io
 from typing import TYPE_CHECKING
 
-from aclientp.schema.v2 import Content as ToolContent, Diff, TextContent
+from aclientp.schema.v2 import Content as ToolContent, Diff, Terminal, TextContent
 from aclientp.schema.v2.base import is_set
 from rich.console import Console
 
 from acptui.protocol.content import content_markdown
+from acptui.protocol.export import terminal_status_label
 from acptui.protocol.state import MessageEntry, blocks_text
+from acptui.shell import plain_text
 
 
 if TYPE_CHECKING:
@@ -48,7 +50,7 @@ def block_svg(widget: Widget, title: str = "acptui") -> str:
     return render_widget(widget, color=True).export_svg(title=title)
 
 
-def block_text(widget: Widget) -> str:
+def block_text(widget: Widget) -> str:  # noqa: PLR0911
     """The text of a block: Markdown for messages, title and output for tool calls."""
     from acptui.ui.widgets.blocks import (
         AgentMessageView,
@@ -56,6 +58,7 @@ def block_text(widget: Widget) -> str:
         ToolCallView,
         UserMessageView,
     )
+    from acptui.ui.widgets.terminal import ShellView
 
     match widget:
         case AgentMessageView():
@@ -64,6 +67,13 @@ def block_text(widget: Widget) -> str:
             return widget.markdown.source.strip()
         case UserMessageView():
             return blocks_text(widget.entry.blocks)
+        case ShellView():
+            command = widget.command
+            status = f"exit {command.exit_code}" if command.exit_code is not None else "running"
+            lines = [f"$ {command.command} ({status})"]
+            if output := plain_text(bytes(command.output)):
+                lines.append(output)
+            return "\n".join(lines)
         case ToolCallView():
             entry = widget.entry
             parts = [entry.display_title]
@@ -75,6 +85,14 @@ def block_text(widget: Widget) -> str:
                         parts.append(content_markdown([block], widget.state.cwd).strip())
                     case Diff(patch=patch) if is_set(patch) and patch is not None:
                         parts.append(patch.text.rstrip())
+                    case Terminal(terminal_id=terminal_id):
+                        terminal = widget.state.terminals.get(terminal_id)
+                        if terminal is not None:
+                            cmd = terminal.command or terminal_id
+                            lines = [f"$ {cmd} ({terminal_status_label(terminal)})"]
+                            if output := plain_text(bytes(terminal.output)):
+                                lines.append(output)
+                            parts.append("\n".join(lines))
                     case _:
                         pass
             return "\n\n".join(part for part in parts if part)

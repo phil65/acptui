@@ -51,7 +51,7 @@ class RecentSessions:
     def load(self) -> list[RecentSession]:
         """The sessions, newest first, one entry per session (the latest wins)."""
         try:
-            lines = self.path.read_text(encoding="utf-8").splitlines()
+            lines = self.path.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
             return []
         latest: dict[tuple[str, str], RecentSession] = {}
@@ -90,7 +90,7 @@ class RecentSessions:
         return True
 
     def _trim(self) -> None:
-        lines = self.path.read_text(encoding="utf-8").splitlines()
+        lines = self.path.read_text(encoding="utf-8", errors="replace").splitlines()
         if len(lines) > 4 * MAX_SESSIONS:
             keep = list(reversed(self.load()[:MAX_SESSIONS]))
             text = "".join(

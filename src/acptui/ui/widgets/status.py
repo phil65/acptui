@@ -62,6 +62,10 @@ def token_details(state: SessionState) -> str | None:
     return "\n".join(lines) or None
 
 
+MIN_LEFT_WIDTH = 22
+"""Columns reserved for activity and agent name on narrow terminals."""
+
+
 class StatusBar(Horizontal):
     """One line above the footer."""
 
@@ -71,7 +75,9 @@ class StatusBar(Horizontal):
         background: $panel;
         padding: 0 1;
         #status-left { width: 1fr; text-wrap: nowrap; text-overflow: ellipsis; }
-        #status-right { width: auto; text-wrap: nowrap; padding-left: 2; }
+        #status-right {
+            width: auto; text-wrap: nowrap; text-overflow: ellipsis; padding-left: 2;
+        }
     }
     """
 
@@ -92,7 +98,15 @@ class StatusBar(Horizontal):
 
     def on_mount(self) -> None:
         self.set_interval(0.1, self._tick)
+        self._update_widths()
         self.refresh_status()
+
+    def on_resize(self) -> None:
+        self._update_widths()
+
+    def _update_widths(self) -> None:
+        inner = max(0, self.size.width - 2)
+        self.query_one("#status-right", Static).styles.max_width = max(0, inner - MIN_LEFT_WIDTH)
 
     def _tick(self) -> None:
         if self.state is not None and self.state.running:

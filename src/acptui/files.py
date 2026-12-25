@@ -59,6 +59,37 @@ def expanders() -> dict[str, tuple[str, Any]]:
     return result
 
 
+class _SafeAutoExpandFS(AutoExpandFS):
+    """AutoExpandFS that treats damaged archives or non-UTF-8 files as plain files."""
+
+    async def _info(self, path: str, **kwargs: Any) -> Any:
+        try:
+            return await super()._info(path, **kwargs)
+        except FileNotFoundError:
+            raise
+        except Exception:  # noqa: BLE001 - damaged archive / non-UTF-8 file: fall back to raw file
+            info = await self.fs._info(self._inner_path(path))
+            return {
+                "name": info.get("name", path),
+                "size": info.get("size", 0),
+                "type": info.get("type", "file"),
+            }
+
+    async def _isdir(self, path: str) -> bool:
+        try:
+            return await super()._isdir(path)
+        except Exception:  # noqa: BLE001 - unreadable expandable file is not a directory
+            return False
+
+    async def _ls(self, path: str, detail: bool = True, **kwargs: Any) -> Any:
+        try:
+            return await super()._ls(path, detail=detail, **kwargs)
+        except FileNotFoundError:
+            raise
+        except Exception:  # noqa: BLE001 - damaged expandable file has no child entries
+            return []
+
+
 class Files:
     """The working directory and the mounts, as one browsable filesystem."""
 
@@ -66,7 +97,7 @@ class Files:
         upathtools.register_all_filesystems()
         self.cwd = cwd.resolve()
         self.mounts = dict(mounts or {})
-        local = AutoExpandFS(fs=filesystem("file"), expanders=expanders(), asynchronous=False)
+        local = _SafeAutoExpandFS(fs=filesystem("file"), expanders=expanders(), asynchronous=False)
         # fsspec paths use forward slashes, also on Windows (DirFileSystem compares them)
         workspace = DirFileSystem(path=self.cwd.as_posix(), fs=local)
         self.fs = UnionFileSystem({WORKSPACE: workspace, **self.mounts})
@@ -95,7 +126,7 @@ class Files:
             if not self.fs.exists(inner):
                 return None
             data = self._read(inner)
-        except OSError, ValueError:
+        except Exception:  # noqa: BLE001 - damaged archive or non-UTF-8 file
             return None
         uri = f"{self.fs.protocol if isinstance(self.fs.protocol, str) else self.fs.protocol[0]}://{inner}"
         label = mention.rsplit("/", 1)[-1] or mention

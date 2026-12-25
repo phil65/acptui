@@ -136,8 +136,10 @@ class PromptInput(TextArea):
         self.shell_mode = False
         """Whether the prompt takes a shell command (``!`` or ``$`` on an empty prompt)."""
         self._history_index: int | None = None
-        # The unfinished text, kept while the history is shown.
-        self._draft = ""
+        # Edits per history position (len(history) holds the unfinished draft).
+        self._history_edits: dict[int, str] = {}
+        self._recalled: str | None = None
+        """Text just loaded from history (suppresses completion popup until edited)."""
         self._completion_context: CompletionContext | None = None
         self.completion_list: CompletionList | None = None
         self._default_placeholder = str(self.placeholder)
@@ -183,6 +185,8 @@ class PromptInput(TextArea):
         self.shell_mode = on
         self.set_class(on, "-shell")
         self._history_index = None
+        self._history_edits.clear()
+        self._recalled = None
         if on and self.completion_list is not None:
             self.completion_list.hide()
         self._update_placeholder()
@@ -240,6 +244,12 @@ class PromptInput(TextArea):
         )
 
     def on_text_area_changed(self, event: TextArea.Changed) -> None:
+        if self._recalled is not None:
+            if self.text == self._recalled:
+                if self.completion_list is not None:
+                    self.completion_list.hide()
+                return
+            self._recalled = None
         self._update_completions()
 
     def action_newline(self) -> None:
@@ -334,17 +344,17 @@ class PromptInput(TextArea):
 
     def _history_step(self, step: int) -> None:
         history = self._history
-        if self._history_index is None:
-            self._draft = self.text
-        index = len(history) if self._history_index is None else self._history_index
-        index += step
-        if index >= len(history):
+        pos = len(history) if self._history_index is None else self._history_index
+        self._history_edits[pos] = self.text
+        new_pos = pos + step
+        if new_pos >= len(history):
             self._history_index = None
-            self.load_text(self._draft)
-            self.move_cursor(self.document.end)
-            return
-        self._history_index = max(0, index)
-        self.load_text(history[self._history_index])
+            target = self._history_edits.get(len(history), "")
+        else:
+            self._history_index = max(0, new_pos)
+            target = self._history_edits.get(self._history_index, history[self._history_index])
+        self._recalled = target
+        self.load_text(target)
         self.move_cursor(self.document.end)
 
     def _submit(self, *, queue: bool = False) -> None:
@@ -355,6 +365,8 @@ class PromptInput(TextArea):
         if not history or history[-1] != text:
             history.append(text)
         self._history_index = None
+        self._history_edits.clear()
+        self._recalled = None
         if self.completion_list is not None:
             self.completion_list.hide()
         self.post_message(self.Submitted(text, shell=self.shell_mode, queue=queue))

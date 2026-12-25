@@ -133,3 +133,31 @@ def test_relative_display() -> None:
     assert relative_display("relative/x.txt", work) == "relative/x.txt"
     unc = relative_display("file://host/share/x.txt", work)  # a UNC path on Windows
     assert unc in {"host/share/x.txt", r"\\host\share\x.txt"}
+
+
+def test_mentions_inside_backticks_quotes_bold_brackets_and_possessive(workdir: Path) -> None:
+    """#53: @file wrapped in backticks, quotes, bold, brackets, or possessive still attaches."""
+    code = workdir / "code.py"
+    code.write_text("x = 1\n", encoding="utf-8")
+    quoted_file = workdir / "it's.py"
+    quoted_file.write_text("y = 2\n", encoding="utf-8")
+
+    opts = PromptOptions(embedded_context=True)
+    for sample in (
+        "Look at `@code.py`",
+        'Look at "@code.py"',
+        "Look at '@code.py'",
+        "Look at **@code.py**",
+        "Look at [@code.py]",
+        "Look at @code.py's tests",
+    ):
+        blocks = build_prompt(sample, workdir, opts)
+        assert len(blocks) == 2, f"failed to attach for {sample!r}"
+        assert isinstance(blocks[1], EmbeddedResource)
+        assert blocks[1].resource.uri == code.as_uri()
+
+    # A file whose name genuinely contains a quote is still matched first
+    blocks = build_prompt("Check @it's.py", workdir, opts)
+    assert len(blocks) == 2
+    assert isinstance(blocks[1], EmbeddedResource)
+    assert blocks[1].resource.uri == quoted_file.as_uri()

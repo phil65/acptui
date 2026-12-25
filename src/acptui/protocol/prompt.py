@@ -70,6 +70,19 @@ def find_mentions(text: str) -> list[str]:
     return list(seen)
 
 
+_TRIM_DELIMITERS = re.compile(r"[`\"'*\]}>]")
+
+
+def _mention_candidates(mention: str) -> list[str]:
+    """``mention`` itself, then trimmed at the first quote, backtick, ``*`` or closing bracket."""
+    candidates = [mention]
+    if (cut := _TRIM_DELIMITERS.search(mention)) is not None:
+        trimmed = mention[: cut.start()].rstrip(".,;:!?)")
+        if trimmed and trimmed != mention:
+            candidates.append(trimmed)
+    return candidates
+
+
 def resolve_mention(cwd: Path, mention: str) -> Path | None:
     """The file a mention refers to, if it exists inside ``cwd``."""
     root = cwd.resolve()
@@ -166,11 +179,19 @@ def build_prompt(
             body = text[match.end() :]
     if body.strip():
         blocks.append(TextContent(text=body))
+    attached: set[str] = set()
     for mention in find_mentions(text):
-        if (path := resolve_mention(cwd, mention)) is not None:
-            blocks.append(file_block(path, options))
-        elif resolve is not None and (block := resolve(mention, options)) is not None:
-            blocks.append(block)
+        for candidate in _mention_candidates(mention):
+            if candidate in attached:
+                break
+            if (path := resolve_mention(cwd, candidate)) is not None:
+                attached.add(candidate)
+                blocks.append(file_block(path, options))
+                break
+            if resolve is not None and (block := resolve(candidate, options)) is not None:
+                attached.add(candidate)
+                blocks.append(block)
+                break
     if not blocks:
         blocks.append(TextContent(text=text))
     return blocks

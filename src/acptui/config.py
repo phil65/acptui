@@ -688,7 +688,7 @@ def load_settings(path: Path | None = None) -> Settings:
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
         return Settings.model_validate(data)
-    except (tomllib.TOMLDecodeError, ValidationError, OSError) as exc:
+    except (tomllib.TOMLDecodeError, ValidationError, OSError, UnicodeDecodeError) as exc:
         msg = f"invalid config file {path}: {exc}"
         raise ConfigError(msg) from exc
 
