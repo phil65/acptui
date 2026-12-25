@@ -96,6 +96,18 @@ def test_file_links_show_the_path_as_it_is(workdir: Path) -> None:
     assert relative_display("file:///tmp/a%23b.txt", "/work") == "/tmp/a#b.txt"
 
 
+def test_a_mention_of_an_unknown_user_is_text(workdir: Path) -> None:
+    text = "ask @~no-such-user about it"
+    assert build_prompt(text, workdir, PromptOptions()) == [TextContent(text=text)]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows guesses the user's directory")
+def test_a_file_named_like_an_unknown_user(workdir: Path) -> None:
+    (workdir / "~no-such-user").write_text("a file", encoding="utf-8")
+    blocks = build_prompt("see @~no-such-user", workdir, PromptOptions())
+    assert len(blocks) == 2
+
+
 @pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="needs POSIX modes")
 def test_an_unreadable_image_is_linked(workdir: Path) -> None:
     image = workdir / "image.png"

@@ -2,20 +2,23 @@
 
 from typing import TYPE_CHECKING
 
+from aclientp.schema.v2 import UpdateSessionNotification
+import pytest
+
 from acptui.config import Settings
 from acptui.ui.app import AcpTui
 from acptui.ui.block_actions import block_svg, block_text
 from acptui.ui.widgets import conversation as conversation_module
-from acptui.ui.widgets.blocks import AgentMessageView, ToolCallView, UserMessageView
+from acptui.ui.widgets.blocks import AgentMessageView, NoticeView, ToolCallView, UserMessageView
+from acptui.ui.widgets.terminal import TerminalView
 from tests.test_app import SIZE, connected, send, stop_reason, until
 
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    import pytest
-
     from acptui.config import AgentSpec
+    from acptui.ui.screens.session import SessionScreen
 
 
 async def test_block_cursor_actions(
@@ -163,3 +166,47 @@ async def test_two_updates_between_draws_show_the_last_content() -> None:
             assert view.entry.content[0].content.text == f"last {number}"
             shown = " ".join(str(s.render()) for s in view.query("#tool-body Static"))
             assert f"last {number}" in shown
+
+
+def updates(screen: SessionScreen, *updates: dict[str, object]) -> None:
+    """Handle ``session/update`` notifications as the connection does."""
+    assert screen.state is not None
+    for update in updates:
+        params = {"sessionId": screen.state.session_id, "update": update}
+        screen.session_update(UpdateSessionNotification.model_validate(params))
+
+
+@pytest.mark.parametrize("terminal_id", ["call:1", "functions.bash.0", "a/b c"])
+async def test_any_terminal_id_is_shown(
+    terminal_id: str, demo_spec: AgentSpec, workdir: Path
+) -> None:
+    app = AcpTui(Settings(), workdir, demo_spec)
+    async with app.run_test(size=SIZE) as pilot:
+        screen = await connected(pilot, app)
+        terminal = {"type": "terminal", "terminalId": terminal_id}
+        updates(
+            screen,
+            {"sessionUpdate": "tool_call_update", "toolCallId": "t", "content": [terminal]},
+            {"sessionUpdate": "terminal_update", "terminalId": terminal_id, "command": "make"},
+        )
+        await until(pilot, lambda: bool(screen.query(TerminalView)))
+        header = screen.query(TerminalView).first().query_one(".terminal-header")
+        await until(pilot, lambda: "$ make" in str(header.render()))
+
+
+async def test_a_notice_with_an_unknown_severity_is_shown(
+    demo_spec: AgentSpec, workdir: Path
+) -> None:
+    app = AcpTui(Settings(), workdir, demo_spec)
+    async with app.run_test(size=SIZE) as pilot:
+        screen = await connected(pilot, app)
+        updates(
+            screen,
+            {"sessionUpdate": "notice", "severity": "_acme.high", "title": "Custom"},
+            {"sessionUpdate": "notice", "severity": "error", "title": "Broken"},
+        )
+        await until(pilot, lambda: len(screen.query(NoticeView)) == 2)
+        custom, broken = screen.query(NoticeView)
+        assert "Custom" in str(custom.render())
+        assert not custom.has_class("-error")
+        assert broken.has_class("-error")
