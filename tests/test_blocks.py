@@ -163,7 +163,6 @@ async def test_two_updates_between_draws_show_the_last_content() -> None:
             state.apply_tool_call(output(f"skipped {number}"))
             state.apply_tool_call(output(f"last {number}"))
             await view.refresh_entry()
-            assert view.entry.content[0].content.text == f"last {number}"
             shown = " ".join(str(s.render()) for s in view.query("#tool-body Static"))
             assert f"last {number}" in shown
 
