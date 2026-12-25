@@ -115,3 +115,126 @@ async def test_the_history_opens_from_the_first_visual_line() -> None:
         assert prompt.text == "old prompt"
         await pilot.press("down")
         assert prompt.text == text
+
+
+def test_non_utf8_files_are_handled_gracefully(tmp_path: Path) -> None:
+    """#30: non-UTF-8 bytes in history, recent sessions, and config.toml do not crash."""
+    import json
+
+    import pytest
+
+    from acptui.config import ConfigError, load_settings
+    from acptui.recent import RecentSessions
+
+    hist_file = tmp_path / "history.jsonl"
+    valid_line = json.dumps({"text": "good prompt", "shell": False, "cwd": "/w", "time": 1.0})
+    hist_file.write_bytes(b"\xff\xfe bad line\n" + valid_line.encode() + b"\n")
+    history = History(hist_file)
+    assert [e.text for e in history.load()] == ["good prompt"]
+    assert history.append("another")
+
+    rec_file = tmp_path / "sessions.jsonl"
+    rec_line = json.dumps({
+        "agent_id": "demo",
+        "agent_name": "Demo",
+        "command": [],
+        "url": None,
+        "session_id": "s1",
+        "cwd": "/w",
+        "title": "Good",
+        "time": 1.0,
+    })
+    rec_file.write_bytes(b"\xff\xfe bad\n" + rec_line.encode() + b"\n")
+    recent = RecentSessions(rec_file)
+    assert [s.session_id for s in recent.load()] == ["s1"]
+
+    cfg_file = tmp_path / "config.toml"
+    cfg_file.write_bytes(b"\xff\xfe not utf8")
+    with pytest.raises(ConfigError, match="invalid config file"):
+        load_settings(cfg_file)
+
+
+async def test_history_keeps_edits_and_does_not_get_stuck_on_completions() -> None:
+    """#35: edits to recalled prompts are kept while browsing, and up passes slash commands."""
+    from aclientp.schema.v2 import Command
+
+    from acptui.ui.widgets.prompt import CompletionList
+
+    class _AppWithCompletions(App[None]):
+        def compose(self) -> ComposeResult:
+            yield CompletionList()
+            yield PromptInput(Path.cwd())
+
+        def on_mount(self) -> None:
+            self.query_one(PromptInput).completion_list = self.query_one(CompletionList)
+
+    app = _AppWithCompletions()
+    async with app.run_test(size=(60, 20)) as pilot:
+        prompt = app.query_one(PromptInput)
+        prompt.commands = [Command(name="tour", description="Take a tour")]
+        prompt.prompt_history = ["oldest", "/tour", "newest"]
+        prompt.focus()
+
+        # Recall "newest", edit it, step up past "/tour" to "oldest", then back down
+        await pilot.press("up")
+        assert prompt.text == "newest"
+        await pilot.press(*" edited")
+        assert prompt.text == "newest edited"
+        await pilot.press("up")
+        await pilot.pause(0.05)
+        assert prompt.text == "/tour"
+        assert prompt.completion_list is not None
+        assert not prompt.completion_list.is_shown
+        await pilot.press("up")
+        assert prompt.text == "oldest"
+        await pilot.press("down", "down")
+        assert prompt.text == "newest edited"
+
+
+async def test_status_bar_reserves_space_for_activity_at_80_columns() -> None:
+    """#52: long model/mode names do not push 'working' out of the status line at 80 cols."""
+    from aclientp.schema.v2 import (
+        RunningStateSessionUpdate,
+        SelectSessionConfigOption,
+        SessionConfigSelectOption,
+    )
+
+    from acptui.protocol.state import SessionState
+    from acptui.ui.widgets.status import StatusBar
+
+    class _StatusApp(App[None]):
+        def compose(self) -> ComposeResult:
+            yield StatusBar()
+
+    state = SessionState("s1", "/work")
+    state.apply(RunningStateSessionUpdate())
+    state.set_config_options([
+        SelectSessionConfigOption(
+            config_id="model",
+            name="Model",
+            category="model",
+            current_value="opus",
+            options=[
+                SessionConfigSelectOption(
+                    value="opus", name="Claude Opus 5.6 (1M context window extended edition)"
+                )
+            ],
+        ),
+        SelectSessionConfigOption(
+            config_id="mode",
+            name="Mode",
+            category="mode",
+            current_value="auto",
+            options=[SessionConfigSelectOption(value="auto", name="Autonomous editing mode")],
+        ),
+    ])
+    app = _StatusApp()
+    async with app.run_test(size=(80, 10)) as pilot:
+        bar = app.query_one(StatusBar)
+        bar.agent = "Claude"
+        bar.connection_state = "connected"
+        bar.state = state
+        bar.refresh_status()
+        await pilot.pause(0.05)
+        left = bar.query_one("#status-left")
+        assert left.region.width >= 20
