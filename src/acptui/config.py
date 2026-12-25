@@ -34,6 +34,7 @@ switch (``CLAUDE_CODE_USE_BEDROCK``) is passed either; login tokens
 __lazy_modules__ = frozenset({"aclientp.schema.v2"})
 
 from collections.abc import Mapping, Sequence
+import contextlib
 import os
 from pathlib import Path
 import re
@@ -81,6 +82,14 @@ def expand_env(value: str, environ: Mapping[str, str] | None = None) -> str:
     """Replace ``${NAME}`` references with environment variables (unset ones become empty)."""
     env = os.environ if environ is None else environ
     return _ENV_REFERENCE.sub(lambda match: env.get(match.group(1), ""), value)
+
+
+def expand_user(value: str) -> Path:
+    """``value`` with ``~`` expanded; ``~name`` stays as it is if there is no such user."""
+    path = Path(value)
+    with contextlib.suppress(RuntimeError):
+        path = path.expanduser()
+    return path
 
 
 class AgentSpec(BaseModel):
@@ -508,7 +517,7 @@ class McpServerConfig(BaseModel):
             headers = [HttpHeader(name=k, value=expand_env(v)) for k, v in self.headers.items()]
             return McpServerHttp(name=self.name, url=self.url, headers=headers)
         command = self.command or ""
-        resolved = shutil.which(command) or str(Path(command).expanduser().resolve())
+        resolved = shutil.which(command) or str(expand_user(command).resolve())
         env = [EnvVariable(name=k, value=expand_env(v)) for k, v in self.env.items()]
         return McpServerStdio(name=self.name, command=resolved, args=self.args, env=env)
 
