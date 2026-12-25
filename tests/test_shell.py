@@ -345,3 +345,53 @@ async def test_long_input_arrives_completely(tmp_path: Path) -> None:
         assert (tmp_path / "typed.txt").read_text(encoding="utf-8").split("\n")[:5000] == lines
     finally:
         shell.close()
+
+
+@needs_pty
+async def test_clicking_interrupt_button_on_shell_view(demo_spec: AgentSpec, workdir: Path) -> None:
+    """#25: clicking the interrupt button of a running ShellView does not crash."""
+    app = AcpTui(Settings(), workdir, demo_spec)
+    async with app.run_test(size=SIZE) as pilot:
+        screen = await connected(pilot, app)
+        await pilot.press("!")
+        screen.prompt.insert("echo started && sleep 30")
+        await pilot.press("enter")
+        await until(pilot, lambda: bool(screen.query(ShellView)))
+        shell_view = screen.query_one(ShellView)
+        await until(pilot, lambda: b"started" in shell_view.command.output)
+        await pilot.click("#terminal-cancel")
+        await until(pilot, lambda: shell_view.command.done)
+        assert app.return_code is None
+        assert shell_view.command.exit_code != 0
+
+
+@needs_pty
+async def test_second_shell_command_while_starting_is_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#37: a second run() while the shell is still starting must not mix with the first."""
+    assert POSIX_SHELL is not None
+    shell = PtyShell(POSIX_SHELL, tmp_path, None)
+    started_evt = asyncio.Event()
+    release_evt = asyncio.Event()
+    orig_start = shell.start
+
+    async def slow_start() -> None:
+        shell.starting = True
+        started_evt.set()
+        await release_evt.wait()
+        await orig_start()
+
+    monkeypatch.setattr(shell, "start", slow_start)
+    try:
+        first = asyncio.create_task(shell.run("echo one"))
+        await started_evt.wait()
+        assert shell.starting
+        with pytest.raises(RuntimeError, match="starting"):
+            await shell.run("echo two")
+        release_evt.set()
+        entry = await first
+        await until_done(shell, entry)
+        assert plain_text(bytes(entry.output)) == "one"
+    finally:
+        shell.close()

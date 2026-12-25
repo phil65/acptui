@@ -1,6 +1,6 @@
 """Live view of an agent-owned terminal (v2 terminals are display-only)."""
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from aclientp.schema.v2.base import is_set
 from textual.containers import Vertical, VerticalScroll
@@ -13,6 +13,7 @@ from acptui.ui.render import pill, terminal_text
 
 if TYPE_CHECKING:
     from textual.app import ComposeResult
+    from textual.timer import Timer
 
     from acptui.protocol.state import ShellEntry, TerminalState
     from acptui.shell import ShellCommand
@@ -20,6 +21,12 @@ if TYPE_CHECKING:
 
 REFRESH_INTERVAL = 0.1
 """Seconds between redraws while output streams in."""
+
+
+@runtime_checkable
+class _TerminalRegistry(Protocol):
+    def register_terminal_view(self, view: TerminalView) -> None: ...
+    def unregister_terminal_view(self, view: TerminalView) -> None: ...
 
 
 class TerminalView(Vertical):
@@ -55,6 +62,8 @@ class TerminalView(Vertical):
         super().__init__()
         self.terminal = terminal
         self._dirty = False
+        self._timer: Timer | None = None
+        self._registry: _TerminalRegistry | None = None
 
     def compose(self) -> ComposeResult:
         from textual.containers import Horizontal
@@ -68,7 +77,30 @@ class TerminalView(Vertical):
     def on_mount(self) -> None:
         self.query_one(".terminal-output", VerticalScroll).anchor()
         self._sync_cancel()
-        self.set_interval(REFRESH_INTERVAL, self._flush)
+        self._register_with_conversation()
+        if not self._is_finished():
+            self._timer = self.set_interval(REFRESH_INTERVAL, self._flush)
+
+    def on_unmount(self) -> None:
+        self._stop_timer()
+        if self._registry is not None:
+            self._registry.unregister_terminal_view(self)
+            self._registry = None
+
+    def _register_with_conversation(self) -> None:
+        for ancestor in self.ancestors:
+            if isinstance(ancestor, _TerminalRegistry):
+                self._registry = ancestor
+                ancestor.register_terminal_view(self)
+                return
+
+    def _is_finished(self) -> bool:
+        return self.terminal.exited
+
+    def _stop_timer(self) -> None:
+        if self._timer is not None:
+            self._timer.stop()
+            self._timer = None
 
     def _output(self) -> bytes:
         return bytes(self.terminal.output)
@@ -97,18 +129,27 @@ class TerminalView(Vertical):
     def refresh_terminal(self) -> None:
         """Schedule a redraw (output is redrawn at most every :data:`REFRESH_INTERVAL`)."""
         self._dirty = True
+        if self._timer is None and self.is_mounted:
+            self._timer = self.set_interval(REFRESH_INTERVAL, self._flush)
 
     def _flush(self) -> None:
         if not self._dirty or not self.is_mounted:
+            if self._is_finished():
+                self._stop_timer()
             return
         self._dirty = False
         self.query_one(".terminal-header", Static).update(self._header())
         self.query_one("#terminal-text", Static).update(terminal_text(self._output()))
         self._sync_cancel()
+        if self._is_finished():
+            self._stop_timer()
+
+    def _cancel_message(self) -> Message:
+        return self.CancelRequested(self.terminal.terminal_id)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()
-        self.post_message(self.CancelRequested(self.terminal.terminal_id))
+        self.post_message(self._cancel_message())
 
 
 class ShellView(TerminalView):
@@ -130,6 +171,14 @@ class ShellView(TerminalView):
         self.session_cwd = session_cwd
         Vertical.__init__(self, classes="shell-command")
         self._dirty = False
+        self._timer: Timer | None = None
+        self._registry: _TerminalRegistry | None = None
+
+    def _register_with_conversation(self) -> None:
+        """Shell views are refreshed via their ``ShellEntry``, not ``TerminalChanged``."""
+
+    def _is_finished(self) -> bool:
+        return self.command.done
 
     @property
     def command(self) -> ShellCommand:
@@ -164,6 +213,5 @@ class ShellView(TerminalView):
         """Redraw after new output (at most every :data:`REFRESH_INTERVAL`)."""
         self.refresh_terminal()
 
-    def on_button_pressed(self, event: Button.Pressed) -> None:
-        event.stop()
-        self.post_message(self.InterruptRequested(self.entry))
+    def _cancel_message(self) -> Message:
+        return self.InterruptRequested(self.entry)

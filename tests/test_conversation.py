@@ -1,10 +1,18 @@
 """ConversationView: rendering bursts of changes."""
 
+import base64
 from typing import TYPE_CHECKING
 
 from aclientp.schema.v2 import (
+    AgentMessageChunk,
     AgentThoughtChunk,
     Content,
+    CursorUpdate,
+    RunningStateSessionUpdate,
+    Terminal,
+    TerminalExitStatus,
+    TerminalOutputChunk,
+    TerminalUpdate,
     TextContent,
     ToolCallSessionUpdate,
 )
@@ -12,8 +20,9 @@ from textual.app import App, ComposeResult
 
 from acptui.protocol.state import SessionState
 from acptui.ui.agent_log import AgentLog
-from acptui.ui.widgets.blocks import ThoughtView, ToolCallView
+from acptui.ui.widgets.blocks import AgentMessageView, ThoughtView, ToolCallView
 from acptui.ui.widgets.conversation import ConversationView
+from acptui.ui.widgets.terminal import TerminalView
 from tests.helpers import wait_for
 
 
@@ -69,3 +78,122 @@ async def test_a_burst_of_updates_is_mounted_at_once(monkeypatch: pytest.MonkeyP
         assert not any(tool.expanded for tool in tools)
         assert "result 199" in str(tools[-1].query_one(".tool-text").render())
         assert view.query_one(ThoughtView).markdown.source == "one two three"
+
+
+async def test_terminals_and_session_updates_mount_together_and_stop_timers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#20: replaying terminals batches mounts, indexes terminal views, and stops timers."""
+    state = SessionState("s", "/work")
+    app = ConversationApp()
+    async with app.run_test() as pilot:
+        view = app.query_one(ConversationView)
+        view.show(state)
+        mounts: list[str] = []
+        for name in ("mount", "mount_all"):
+            method = getattr(view, name)
+
+            def counting(*args: object, _method: Callable[..., object] = method, **kwargs: object):
+                mounts.append("mount")
+                return _method(*args, **kwargs)
+
+            monkeypatch.setattr(view, name, counting)
+
+        for index in range(50):
+            tid = f"term-{index}"
+            view.push(
+                state.apply(
+                    TerminalUpdate(
+                        terminal_id=tid,
+                        command=f"echo {index}",
+                        exit_status=TerminalExitStatus(exit_code=0),
+                    )
+                )
+            )
+            view.push(
+                state.apply(
+                    TerminalOutputChunk(
+                        terminal_id=tid,
+                        data=base64.b64encode(f"out {index}\n".encode()).decode(),
+                    )
+                )
+            )
+            view.push(
+                state.apply(
+                    ToolCallSessionUpdate(
+                        tool_call_id=f"tc-{index}",
+                        title=f"Run {index}",
+                        kind="execute",
+                        status="completed",
+                        content=[Terminal(terminal_id=tid)],
+                    )
+                )
+            )
+            view.push(state.apply(CursorUpdate(cursor_id=f"c-{index}")))
+
+        await wait_for(lambda: view._queue.empty() and len(view.query(TerminalView)) == 50)
+        await pilot.pause(0.15)
+        assert len(mounts) <= 2
+        terminals = list(view.query(TerminalView))
+        assert all(tv._timer is None for tv in terminals)
+        assert "out 49" in str(terminals[-1].query_one("#terminal-text").render())
+
+        # Live terminal still refreshes via indexed lookup and stops timer upon exit
+        view.push(state.apply(TerminalUpdate(terminal_id="live", command="watch")))
+        view.push(
+            state.apply(
+                ToolCallSessionUpdate(
+                    tool_call_id="tc-live",
+                    title="Live",
+                    kind="execute",
+                    status="in_progress",
+                    content=[Terminal(terminal_id="live")],
+                )
+            )
+        )
+        await wait_for(lambda: len(view.query(TerminalView)) == 51)
+        live_view = next(tv for tv in view.query(TerminalView) if tv.terminal.terminal_id == "live")
+        await wait_for(lambda: live_view._timer is not None)
+        view.push(
+            state.apply(
+                TerminalOutputChunk(
+                    terminal_id="live", data=base64.b64encode(b"streamed line\n").decode()
+                )
+            )
+        )
+        view.push(
+            state.apply(
+                TerminalUpdate(terminal_id="live", exit_status=TerminalExitStatus(exit_code=0))
+            )
+        )
+        await wait_for(
+            lambda: "streamed line" in str(live_view.query_one("#terminal-text").render())
+        )
+        await wait_for(lambda: live_view._timer is None)
+
+
+async def test_clear_view_during_streaming_keeps_current_answer() -> None:
+    """#54: /acptui:clear while the agent is streaming keeps showing the rest of the answer."""
+    state = SessionState("s", "/work")
+    app = ConversationApp()
+    async with app.run_test() as pilot:
+        view = app.query_one(ConversationView)
+        view.show(state)
+        view.push(state.apply(RunningStateSessionUpdate()))
+        view.push(
+            state.apply(AgentMessageChunk(message_id="m1", content=TextContent(text="part1 ")))
+        )
+        await wait_for(lambda: view._queue.empty() and len(view.query(AgentMessageView)) == 1)
+        view.clear_view()
+        view.push(
+            state.apply(AgentMessageChunk(message_id="m1", content=TextContent(text="part2")))
+        )
+        await wait_for(
+            lambda: (
+                view._queue.empty()
+                and len(view.query(AgentMessageView)) == 1
+                and "part2" in view.query_one(AgentMessageView).source
+            )
+        )
+        await pilot.pause()
+        assert view.query_one(AgentMessageView).source == "part1 part2"
