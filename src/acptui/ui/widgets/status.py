@@ -63,7 +63,7 @@ def token_details(state: SessionState) -> str | None:
 
 
 MIN_LEFT_WIDTH = 22
-"""Columns reserved for activity and agent name on narrow terminals."""
+"""Columns reserved for activity and agent name on narrow terminals (if they need them)."""
 
 
 class StatusBar(Horizontal):
@@ -91,6 +91,8 @@ class StatusBar(Horizontal):
         self.quota: QuotaState | None = None
         """The connection's quota snapshot (see :func:`~acptui.protocol.quota.indicator`)."""
         self._frame = 0
+        self._left_width = 0
+        """Columns the left side needs."""
 
     def compose(self) -> ComposeResult:
         yield Static(id="status-left")
@@ -98,15 +100,15 @@ class StatusBar(Horizontal):
 
     def on_mount(self) -> None:
         self.set_interval(0.1, self._tick)
-        self._update_widths()
         self.refresh_status()
 
     def on_resize(self) -> None:
         self._update_widths()
 
     def _update_widths(self) -> None:
-        inner = max(0, self.size.width - 2)
-        self.query_one("#status-right", Static).styles.max_width = max(0, inner - MIN_LEFT_WIDTH)
+        reserved = min(MIN_LEFT_WIDTH, self._left_width)
+        right = self.query_one("#status-right", Static)
+        right.styles.max_width = max(0, self.size.width - reserved)
 
     def _tick(self) -> None:
         if self.state is not None and self.state.running:
@@ -130,7 +132,10 @@ class StatusBar(Horizontal):
         left.append((self.agent, "bold"))
         if state is not None and state.title:
             left.append(("  " + state.title, "$text-muted"))
-        self.query_one("#status-left", Static).update(Content.assemble(*left))
+        text = Content.assemble(*left)
+        self._left_width = text.cell_length
+        self.query_one("#status-left", Static).update(text)
+        self._update_widths()
         right = self.query_one("#status-right", Static)
         right.update(self._right())
         details = token_details(state) if state is not None else None

@@ -237,4 +237,13 @@ async def test_status_bar_reserves_space_for_activity_at_80_columns() -> None:
         bar.refresh_status()
         await pilot.pause(0.05)
         left = bar.query_one("#status-left")
-        assert left.region.width >= 20
+        assert left.region.width >= len("⠋ working  Claude")
+
+        # Nothing is cut where everything fits
+        bar.state = SessionState("s2", "/work")
+        bar.agent = "Pi"
+        bar.account = "x" * 70
+        bar.refresh_status()
+        await pilot.pause(0.05)
+        right = bar.query_one("#status-right")
+        assert right.content_size.width == 70
