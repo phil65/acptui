@@ -1,5 +1,6 @@
 import asyncio
 import sys
+import tempfile
 from typing import TYPE_CHECKING
 
 from aclientp.schema.v2 import EmbeddedResource, TextContent, TextResourceContents
@@ -9,7 +10,14 @@ from acptui.config import Settings
 from acptui.protocol.content import describe_block
 from acptui.protocol.prompt import PromptOptions, shell_block
 from acptui.protocol.state import MessageEntry
-from acptui.shell import ProcessShell, PtyShell, ShellCommand, clean_output, pick_shell, plain_text
+from acptui.shell import (
+    ProcessShell,
+    PtyShell,
+    ShellCommand,
+    clean_output,
+    pick_shell,
+    plain_text,
+)
 from acptui.ui.app import AcpTui
 from acptui.ui.widgets.terminal import ShellView
 from tests.test_app import SIZE, connected, send, stop_reason, until
@@ -29,10 +37,25 @@ needs_pty = pytest.mark.skipif(POSIX_SHELL is None, reason="needs bash or zsh (P
 async def finished(shell: Shell, command: str, timeout: float = 15) -> ShellCommand:
     """Run a command and wait until it is done."""
     entry = await shell.run(command)
-    async with asyncio.timeout(timeout):
-        while not entry.done:
-            await asyncio.sleep(0.02)
+    await until_done(shell, entry, timeout)
     return entry
+
+
+async def until_done(shell: Shell, entry: ShellCommand, timeout: float = 15) -> None:
+    try:
+        async with asyncio.timeout(timeout):
+            while not entry.done:
+                await asyncio.sleep(0.02)
+    except TimeoutError:
+        details = f"{len(shell._unsent)} bytes unsent, " if isinstance(shell, PtyShell) else ""
+        details += f"{len(entry.output)} received, the last {bytes(entry.output[-200:])!r}"
+        pytest.fail(f"{POSIX_SHELL}: {entry.command[:60]!r} did not finish; {details}")
+
+
+async def until_output(entry: ShellCommand, expected: bytes) -> None:
+    async with asyncio.timeout(15):
+        while expected not in entry.output:
+            await asyncio.sleep(0.02)
 
 
 def test_clean_output_keeps_colors_only() -> None:
@@ -184,3 +207,141 @@ async def test_shell_output_can_be_dropped(demo_spec: AgentSpec, workdir: Path) 
         assert not screen.shell_context
         await pilot.press("backspace")  # on an empty prompt: back to the agent
         assert not screen.prompt.shell_mode
+
+
+@needs_pty
+@pytest.mark.parametrize(
+    ("command", "output", "exit_code"),
+    [
+        ("echo one\necho two\nsleep 0.1; echo three; (exit 3)", "one\ntwo\nthree", 3),
+        ("# a comment\n\necho after", "after", 0),
+        ('cat <<EOF\n\tit\'s \\\\ "x"!\nEOF', '\tit\'s \\ "x"!', 0),
+        ("for i in 1 2; do\n  echo $i\ndone", "1\n2", 0),
+    ],
+)
+async def test_input_of_several_lines_is_one_entry(
+    command: str, output: str, exit_code: int, tmp_path: Path
+) -> None:
+    assert POSIX_SHELL is not None
+    shell = PtyShell(POSIX_SHELL, tmp_path, None)
+    try:
+        entry = await finished(shell, command)
+        assert plain_text(bytes(entry.output)) == output
+        assert entry.exit_code == exit_code
+        following = await finished(shell, "echo next")
+        assert plain_text(bytes(following.output)) == "next"
+        assert following.exit_code == 0
+    finally:
+        shell.close()
+
+
+@needs_pty
+@pytest.mark.parametrize("first", ["sleep 30", "sh -c 'sleep 30'", "sleep 30 | cat"])
+async def test_interrupt_stops_all_lines(first: str, tmp_path: Path) -> None:
+    assert POSIX_SHELL is not None
+    shell = PtyShell(POSIX_SHELL, tmp_path, None)
+    try:
+        entry = await shell.run(f"echo ready\n{first}\ntouch pushed")
+        await until_output(entry, b"ready")
+        await asyncio.sleep(0.3)  # let the program start
+        await shell.interrupt()
+        await until_done(shell, entry)
+        assert entry.exit_code in {130, 1}  # 1: bash 3.2 (macOS)
+        assert not (tmp_path / "pushed").exists()
+        following = await finished(shell, "echo next")
+        assert plain_text(bytes(following.output)) == "next"
+    finally:
+        shell.close()
+
+
+@needs_pty
+async def test_lines_share_the_state_of_the_shell(tmp_path: Path) -> None:
+    (tmp_path / "sub").mkdir()
+    assert POSIX_SHELL is not None
+    shell = PtyShell(POSIX_SHELL, tmp_path, None)
+    try:
+        await finished(shell, "ACPTUI_TEST=5\ncd sub")
+        assert shell.cwd == str(tmp_path / "sub")
+        entry = await finished(shell, "echo $ACPTUI_TEST")
+        assert plain_text(bytes(entry.output)) == "5"
+    finally:
+        shell.close()
+
+
+@needs_pty
+async def test_long_command_is_read_from_a_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Typed input is safe up to 1024 bytes: beyond that macOS garbles it
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(scripts))
+    assert POSIX_SHELL is not None
+    shell = PtyShell(POSIX_SHELL, tmp_path, None)
+    typed: list[bytes] = []
+    write = shell._write
+
+    def record(data: str | bytes) -> None:
+        typed.append(data.encode() if isinstance(data, str) else data)
+        write(data)
+
+    monkeypatch.setattr(shell, "_write", record)
+    try:
+        names = " ".join(f"build/module_{index:05d}.txt" for index in range(3000))
+        entry = await finished(shell, f"printf '%s\\n' {names} | tail -n 1")
+        assert plain_text(bytes(entry.output)) == "build/module_02999.txt"
+
+        text = "ä'!\\" * 300  # fewer characters than bytes
+        entry = await finished(
+            shell, f"cat <<'EOF'\n{text}\nEOF\nACPTUI_TEST=5; cd scripts; (exit 3)"
+        )
+        assert plain_text(bytes(entry.output)) == text
+        assert entry.exit_code == 3
+        assert shell.cwd == str(scripts)
+        entry = await finished(shell, "echo $? $ACPTUI_TEST")
+        assert plain_text(bytes(entry.output)) == "3 5"
+
+        entry = await shell.run(f": {names}; ls -l; read answer; echo $answer")
+        await until_output(entry, b"acptui-")
+        (script,) = scripts.iterdir()
+        assert script.stat().st_mode & 0o777 == 0o600
+        shell.close()  # while it runs
+        assert not list(scripts.iterdir())
+        assert max(len(data) for data in typed) <= 1024
+    finally:
+        shell.close()
+
+
+@needs_pty
+async def test_shell_stays_if_the_file_cannot_be_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert POSIX_SHELL is not None
+    shell = PtyShell(POSIX_SHELL, tmp_path, None)
+    try:
+        await finished(shell, "ACPTUI_TEST=5")
+        with monkeypatch.context() as patch:
+            patch.setattr(tempfile, "tempdir", str(tmp_path / "missing"))
+            failed = await shell.run("echo one\necho two")
+        assert failed.exit_code == -1
+        assert "no temporary file" in plain_text(bytes(failed.output))
+        entry = await finished(shell, "echo $ACPTUI_TEST")
+        assert plain_text(bytes(entry.output)) == "5"
+    finally:
+        shell.close()
+
+
+@needs_pty
+async def test_long_input_arrives_completely(tmp_path: Path) -> None:
+    assert POSIX_SHELL is not None
+    shell = PtyShell(POSIX_SHELL, tmp_path, None)
+    try:
+        entry = await shell.run("echo ready; cat > typed.txt; echo done")
+        await until_output(entry, b"ready")
+        lines = [f"line {index}" for index in range(5000)]
+        await shell.send_input("\n".join(lines))
+        await shell.send_input("\x04")  # end of file
+        await until_done(shell, entry)
+        assert (tmp_path / "typed.txt").read_text(encoding="utf-8").split("\n")[:5000] == lines
+    finally:
+        shell.close()

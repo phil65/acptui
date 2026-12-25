@@ -4,9 +4,10 @@ On POSIX one interactive bash or zsh runs in a pseudo-terminal for the whole ses
 so ``cd``, ``export`` and an activated virtualenv carry over from one command to the
 next. Its prompt and echo are switched off; before each prompt the shell itself prints
 a marker with the exit code and working directory (``PROMPT_COMMAND`` / ``precmd``), so
-commands may span lines, contain comments or read from stdin. Elsewhere (Windows, or
-neither bash nor zsh installed) each command runs as its own process in the directory
-the previous ``cd``-free commands left off: nothing carries over.
+commands may contain comments or read from stdin; several lines, or a very long one, are
+read from a file, so they are one command to the shell. Elsewhere (Windows, or neither
+bash nor zsh installed) each command runs as its own process in the directory the
+previous ``cd``-free commands left off: nothing carries over.
 
 Pagers are set to ``cat``; full-screen programs (editors, ``htop``) need a real terminal.
 
@@ -22,9 +23,11 @@ from dataclasses import dataclass, field
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import signal
 import sys
+import tempfile
 
 
 INIT_TIMEOUT = 10.0
@@ -56,6 +59,13 @@ _OSC = re.compile(rb"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 _CSI = re.compile(rb"\x1b\[([0-?]*)[ -/]*([@-~])")
 _OTHER_ESC = re.compile(rb"\x1b[=>78]|\x1b[()][0-9A-Za-z]")
 _SGR = re.compile(r"\x1b\[[0-9;]*m")
+
+MAX_LINE = 1000
+"""Bytes of a command typed into the shell; longer ones are read from a file.
+
+A terminal holds 4095 bytes on Linux but 1024 on macOS, where the kernel garbles input beyond
+that when the shell switches between reading and running: the shell may then wait forever.
+"""
 
 SHELL_ENV = {
     "TERM": "xterm-256color",
@@ -132,6 +142,10 @@ def plain_text(data: bytes) -> str:
     return "\n".join(lines).strip("\n")
 
 
+def _normalized(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n").replace("\0", "").strip("\n")
+
+
 OutputCallback = Callable[[ShellCommand], None]
 
 
@@ -206,9 +220,13 @@ class PtyShell(Shell):
         self._master: int | None = None
         self._process: asyncio.subprocess.Process | None = None
         self._buffer = bytearray()
+        self._unsent = bytearray()
+        """Input the terminal has no room for yet."""
         self._ready: asyncio.Event | None = None
         self._exit_task: asyncio.Task[None] | None = None
         self._interrupted = False
+        self._script: Path | None = None
+        """The file with the running command, if it was not typed."""
 
     @property
     def running(self) -> bool:
@@ -260,11 +278,44 @@ class PtyShell(Shell):
             raise RuntimeError(msg)
         if not self.running:
             await self.start()
+        line = _normalized(command)
+        if "\n" in line or len(line.encode()) > MAX_LINE:
+            try:
+                line = self._write_script(line)
+            except OSError as exc:  # nothing was typed yet: the shell and its state stay
+                self._remove_script()
+                entry = ShellCommand(command, self.cwd, exit_code=-1)
+                entry.append(f"[acptui: no temporary file for the command: {exc}]\n".encode())
+                return entry
         entry = ShellCommand(command, self.cwd)
         self.current = entry
         self._interrupted = False
-        self._write(command.rstrip("\n") + "\n")
+        self._write(line + "\n")
         return entry
+
+    def _write_script(self, command: str) -> str:
+        """Put a command into a private file; returns the line that runs it.
+
+        The shell reports once per command, so lines typed on their own would report too
+        early. Unlike with ``eval``, ctrl+c ends the whole file; bash 3.2 (macOS) needs a
+        loop around it for that.
+        """
+        fd, name = tempfile.mkstemp(prefix="acptui-")
+        self._script = Path(name)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as file:
+            file.write(command + "\n")
+        line = f" . {shlex.quote(name)}"  # the space: not for the history, if so configured
+        return line if Path(self.program).name == "zsh" else f" for __acptui in 1; do{line}; done"
+
+    def _remove_script(self) -> None:
+        if self._script is not None:
+            with contextlib.suppress(OSError):
+                self._script.unlink()
+        self._script = None
+
+    def _finish(self, command: ShellCommand, exit_code: int) -> None:
+        self._remove_script()
+        super()._finish(command, exit_code)
 
     async def send_input(self, text: str) -> None:
         self._write(text.rstrip("\n") + "\n")
@@ -281,13 +332,28 @@ class PtyShell(Shell):
             self._finish(command, -1)
             return
         self._interrupted = True
+        self._unsent.clear()
         self._write(b"\x03")
 
     def _write(self, data: str | bytes) -> None:
         if self._master is None:
             return
-        with contextlib.suppress(OSError):
-            os.write(self._master, data.encode() if isinstance(data, str) else data)
+        self._unsent.extend(data.encode() if isinstance(data, str) else data)
+        self._send()
+
+    def _send(self) -> None:
+        """Write what the terminal takes now, the rest as soon as it has room."""
+        if self._master is None:
+            return
+        try:
+            while self._unsent:
+                del self._unsent[: os.write(self._master, self._unsent)]
+        except BlockingIOError:
+            asyncio.get_running_loop().add_writer(self._master, self._send)
+            return
+        except OSError:  # the shell is gone: _on_readable notices, too
+            self._unsent.clear()
+        asyncio.get_running_loop().remove_writer(self._master)
 
     def _on_readable(self) -> None:
         if self._master is None:
@@ -352,10 +418,13 @@ class PtyShell(Shell):
         if self._master is not None:
             with contextlib.suppress(Exception):
                 asyncio.get_running_loop().remove_reader(self._master)
+                asyncio.get_running_loop().remove_writer(self._master)
             with contextlib.suppress(OSError):
                 os.close(self._master)
         self._master = None
         self._buffer.clear()
+        self._unsent.clear()
+        self._remove_script()
 
     def close(self) -> None:
         process = self._process
