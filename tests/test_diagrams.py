@@ -1,7 +1,5 @@
 """Mermaid fences drawn as diagrams: closure, mode resolution, drawing, the fence widget."""
 
-import faulthandler
-import tempfile
 from typing import TYPE_CHECKING, Any
 
 from PIL import Image
@@ -240,21 +238,7 @@ async def _fence_of(pilot: Pilot[None]) -> MermaidFence:
 
 
 async def _shown(pilot: Pilot[None], fence: MermaidFence, shown: DrawMode) -> None:
-    try:
-        await until(pilot, lambda: fence.shown == shown)
-    except TimeoutError:
-        with tempfile.TemporaryFile("w+") as dump:  # Of one moment, unlike sys._current_frames()
-            faulthandler.dump_traceback(dump)
-            dump.seek(0)
-            stacks = dump.read()
-        later = ""
-        try:
-            await until(pilot, lambda: fence.shown == shown, timeout=10)
-            later = "but it was shown after the dump; "
-        except TimeoutError:
-            pass
-        note = fence.query_one(".diagram-note", Static).content
-        pytest.fail(f"{fence.shown=}, not {shown}: {later}{note=} {fence.wanted()=}\n{stacks}")
+    await until(pilot, lambda: fence.shown == shown)
 
 
 async def test_a_diagram_is_drawn_once_its_fence_is_closed() -> None:
@@ -353,6 +337,9 @@ async def test_click_toggles_diagram_and_source() -> None:
 
 @needs_images
 async def test_image_mode_draws_an_image_on_the_fence_background() -> None:
+    # The first image of a process loads the fonts and blocks all threads meanwhile: about a
+    # minute on a fresh Windows runner, longer than the app may take below.
+    assert isinstance(draw_image(FLOW, dark=True), DiagramImage)
     set_diagram_mode("image")
     prepare("halfcell")
     app = MarkdownApp()
