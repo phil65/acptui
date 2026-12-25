@@ -1,10 +1,12 @@
 """The protocol layer against real agent subprocesses: the demo agent and a v1 agent."""
 
-from typing import TYPE_CHECKING, Never
+from pathlib import PureWindowsPath
+from typing import TYPE_CHECKING, Never, cast
 
 from aclientp.schema.v2 import BooleanSessionConfigOption, SelectSessionConfigOption, TextContent
 import pytest
 
+from acptui.config import AgentSpec
 from acptui.protocol.connection import AgentConnection, AgentError, UnsupportedProtocolError
 from acptui.protocol.state import MessageEntry, NoticeEntry, PlanEntry, ToolCallEntry
 from tests.helpers import RecordingEvents, wait_for
@@ -15,8 +17,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from aclientp.schema.v2 import SessionConfigOption
-
-    from acptui.config import AgentSpec
 
 
 def option_values(options: Sequence[SessionConfigOption]) -> dict[str, str | bool]:
@@ -250,3 +250,19 @@ async def test_connect_sends_a_bearer_token_to_a_websocket_agent(workdir: Path) 
     finally:
         shutdown.set()
         await asyncio.wait_for(server, 10)
+
+
+@pytest.mark.parametrize(
+    ("url", "cwd", "sent"),
+    [
+        ("wss://agent.example/acp", "/srv/app", "/srv/app"),
+        ("wss://agent.example/acp", "C:/work/app", "C:\\work\\app"),
+        (None, "/work/app", "\\work\\app"),
+    ],
+)
+def test_windows_sends_the_directory_of_another_machine_as_it_is_there(
+    url: str | None, cwd: str, sent: str
+) -> None:
+    spec = AgentSpec(id="a", name="A", command=() if url else ("agent",), url=url)
+    connection = AgentConnection(spec, RecordingEvents(), cast("Path", PureWindowsPath(cwd)))
+    assert connection._sent_cwd == sent

@@ -1,5 +1,6 @@
 """Session tabs: several agents at once, each in its own Textual mode."""
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from textual.widgets import Input
@@ -14,8 +15,6 @@ from tests.test_app import SIZE, until
 
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     import pytest
     from textual.pilot import Pilot
 
@@ -225,7 +224,7 @@ async def test_recent_session_resume_for_remote_and_custom_command(
         app.on_agent_picker_resume(AgentPicker.Resume(remote))
         assert len(opened) == 1
         assert opened[0][0].url == "wss://agent.example/acp"
-        assert str(opened[0][1]) == "/srv/only-on-remote"
+        assert opened[0][1] == Path("/srv/only-on-remote")
         assert opened[0][2] == "rem-1"
 
         # 2) Custom command whose basename collides with a registry agent ("goose")
