@@ -4,10 +4,10 @@ On POSIX one interactive bash or zsh runs in a pseudo-terminal for the whole ses
 so ``cd``, ``export`` and an activated virtualenv carry over from one command to the
 next. Its prompt and echo are switched off; before each prompt the shell itself prints
 a marker with the exit code and working directory (``PROMPT_COMMAND`` / ``precmd``), so
-commands may span lines, contain comments or read from stdin; several lines are typed as
-one command (:func:`one_command`), long ones are read from a file. Elsewhere (Windows, or
-neither bash nor zsh installed) each command runs as its own process in the directory
-the previous ``cd``-free commands left off: nothing carries over.
+commands may contain comments or read from stdin; several lines, or a very long one, are
+read from a file, so they are one command to the shell. Elsewhere (Windows, or neither
+bash nor zsh installed) each command runs as its own process in the directory the
+previous ``cd``-free commands left off: nothing carries over.
 
 Pagers are set to ``cat``; full-screen programs (editors, ``htop``) need a real terminal.
 
@@ -59,9 +59,6 @@ _OSC = re.compile(rb"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 _CSI = re.compile(rb"\x1b\[([0-?]*)[ -/]*([@-~])")
 _OTHER_ESC = re.compile(rb"\x1b[=>78]|\x1b[()][0-9A-Za-z]")
 _SGR = re.compile(r"\x1b\[[0-9;]*m")
-
-# In $'...' (bash, zsh): the quote itself, "!" (history) and what a terminal would act on.
-_NOT_QUOTABLE = re.compile(r"[\x01-\x09\x0b-\x1f\x7f'\\!]")
 
 MAX_LINE = 1000
 """Bytes of a command typed into the shell; longer ones are read from a file.
@@ -149,19 +146,6 @@ def _normalized(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n").replace("\0", "").strip("\n")
 
 
-def one_command(text: str) -> str:
-    r"""``text`` as one command for bash / zsh: several lines become one ``eval $'...'``.
-
-    The shell reports once per command, so lines run on their own would report too early.
-    A single line stays as it is (history, ``!!``).
-    """
-    text = _normalized(text)
-    if "\n" not in text:
-        return text
-    quoted = _NOT_QUOTABLE.sub(lambda match: f"\\{ord(match[0]):03o}", text)
-    return f"eval $'{quoted}'"
-
-
 OutputCallback = Callable[[ShellCommand], None]
 
 
@@ -242,7 +226,7 @@ class PtyShell(Shell):
         self._exit_task: asyncio.Task[None] | None = None
         self._interrupted = False
         self._script: Path | None = None
-        """The file with the running command, if it was too long to type."""
+        """The file with the running command, if it was not typed."""
 
     @property
     def running(self) -> bool:
@@ -294,13 +278,15 @@ class PtyShell(Shell):
             raise RuntimeError(msg)
         if not self.running:
             await self.start()
-        line = one_command(command)
-        if len(line.encode()) > MAX_LINE:
+        line = _normalized(command)
+        if "\n" in line or len(line.encode()) > MAX_LINE:
             try:
-                line = self._write_script(command)
-            except OSError:
-                self.close()
-                raise
+                line = self._write_script(line)
+            except OSError as exc:  # nothing was typed yet: the shell and its state stay
+                self._remove_script()
+                entry = ShellCommand(command, self.cwd, exit_code=-1)
+                entry.append(f"[acptui: no temporary file for the command: {exc}]\n".encode())
+                return entry
         entry = ShellCommand(command, self.cwd)
         self.current = entry
         self._interrupted = False
@@ -308,12 +294,18 @@ class PtyShell(Shell):
         return entry
 
     def _write_script(self, command: str) -> str:
-        """Put a long command into a private file; returns the line that runs it."""
+        """Put a command into a private file; returns the line that runs it.
+
+        The shell reports once per command, so lines typed on their own would report too
+        early. Unlike with ``eval``, ctrl+c ends the whole file; bash 3.2 (macOS) needs a
+        loop around it for that.
+        """
         fd, name = tempfile.mkstemp(prefix="acptui-")
         self._script = Path(name)
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as file:
-            file.write(_normalized(command) + "\n")
-        return f" . {shlex.quote(name)}"  # the space: not for the history, if so configured
+            file.write(command + "\n")
+        line = f" . {shlex.quote(name)}"  # the space: not for the history, if so configured
+        return line if Path(self.program).name == "zsh" else f" for __acptui in 1; do{line}; done"
 
     def _remove_script(self) -> None:
         if self._script is not None:
