@@ -312,6 +312,11 @@ class ThoughtView(Collapsible):
         self.title = "Thought"
 
 
+def _same_items(first: tuple[object, ...], second: tuple[object, ...]) -> bool:
+    """Whether both hold the same objects in the same order."""
+    return len(first) == len(second) and all(a is b for a, b in zip(first, second, strict=True))
+
+
 def _text_widget(text: str) -> Widget:
     """A widget for tool output text: ANSI, Markdown or plain (guessed, as agents vary)."""
     lines = text.splitlines()
@@ -409,7 +414,7 @@ class ToolCallView(Vertical):
         self.entry = entry
         self.state = state
         self.diff_mode: DiffViewMode = diff_mode
-        self._content_key: tuple[int, ...] = ()
+        self._content_key: tuple[object, ...] = ()
         self.show_raw = False
         self._user_toggled = False
         self.set_reactive(ToolCallView.expanded, self._should_expand())
@@ -527,20 +532,23 @@ class ToolCallView(Vertical):
         """Update after the tool call changed (re-renders content only if it changed)."""
         self.query_one(ToolCallHeader).update(self._header())
         key = self._key()
-        if key != self._content_key:
+        if not _same_items(key, self._content_key):
             self._content_key = key
             await self.rebuild()
             if not self._user_toggled:
                 self.expanded = self._should_expand()
 
-    def _key(self) -> tuple[int, ...]:
-        """What the content widgets show (by identity)."""
+    def _key(self) -> tuple[object, ...]:
+        """What the content widgets show (compared by identity).
+
+        Holds the items, not their ids: a new item can get the address of a freed one.
+        """
         entry = self.entry
         return (
-            *(id(item) for item in entry.content),
-            -1,  # separates the parts of the key
-            *(id(location) for location in entry.locations),
-            *((id(entry.raw_input), id(entry.raw_output)) if self.show_raw else ()),
+            *entry.content,
+            None,  # separates the parts of the key
+            *entry.locations,
+            *((entry.raw_input, entry.raw_output) if self.show_raw else ()),
         )
 
     async def rebuild(self) -> None:

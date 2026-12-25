@@ -138,6 +138,35 @@ async def test_the_raw_view_follows_later_raw_output() -> None:
         assert "a.py:9" in lines
 
 
+async def test_two_updates_between_draws_show_the_last_content() -> None:
+    """A new item can get the address of the shown one, which the first update freed."""
+    from aclientp.schema.v2 import ToolCallUpdate
+    from textual.app import App
+
+    from acptui.protocol.state import SessionState
+
+    def output(text: str) -> ToolCallUpdate:
+        content = [{"type": "content", "content": {"type": "text", "text": text}}]
+        return ToolCallUpdate.model_validate({"toolCallId": "t", "content": content})
+
+    state = SessionState("s", "/")
+    state.apply_tool_call(output("start"))
+    view = ToolCallView(state.tool_calls["t"], state, "unified", expand="always")
+
+    class ToolApp(App[None]):
+        def compose(self):
+            yield view
+
+    app = ToolApp()
+    async with app.run_test():
+        for number in range(200):
+            state.apply_tool_call(output(f"skipped {number}"))
+            state.apply_tool_call(output(f"last {number}"))
+            await view.refresh_entry()
+            shown = " ".join(str(s.render()) for s in view.query("#tool-body Static"))
+            assert f"last {number}" in shown
+
+
 def updates(screen: SessionScreen, *updates: dict[str, object]) -> None:
     """Handle ``session/update`` notifications as the connection does."""
     assert screen.state is not None
