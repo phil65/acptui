@@ -1177,6 +1177,8 @@ class SessionScreen(Screen[None]):
         try:
             response = await connection.prompt(state.session_id, blocks, delivery)
         except (RequestError, ConnectionError) as exc:
+            if entry.message_id is None:
+                entry.rejected = True
             changes = state.withdraw_pending(entry)
             if isinstance(exc, RequestError) and exc.code == QUOTA_EXCEEDED:
                 detail = quota_error_detail(str(exc), exc.data, connection.quota)

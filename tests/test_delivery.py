@@ -3,14 +3,15 @@
 import asyncio
 from typing import TYPE_CHECKING
 
-from aclientp.schema.v2 import TextContent, UserMessage, UserMessageChunk
+from aclientp.exceptions import RequestError
+from aclientp.schema.v2 import OVERLOADED, TextContent, UserMessage, UserMessageChunk
 import pytest
 
 from acptui.config import Settings
 from acptui.protocol.connection import AgentConnection
 from acptui.protocol.state import EntryAdded, MessageEntry, SessionChanged, SessionState
 from acptui.ui.app import AcpTui
-from acptui.ui.widgets.blocks import UserMessageView
+from acptui.ui.widgets.blocks import NoticeView, UserMessageView
 from tests.helpers import RecordingEvents, wait_for
 from tests.test_app import SIZE, connected, send, until
 
@@ -132,6 +133,30 @@ def _agent(state: SessionState) -> list[MessageEntry]:
 
 
 # --- UI ------------------------------------------------------------------------------
+
+
+async def test_rejected_prompt_is_not_adopted_by_the_next_echo(
+    demo_spec: AgentSpec, workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = AcpTui(Settings(), workdir, demo_spec)
+    async with app.run_test(size=SIZE) as pilot:
+        screen = await connected(pilot, app)
+        state = screen.state
+        assert state is not None
+        assert screen.connection is not None
+
+        async def overloaded(*args: object, **kwargs: object) -> None:
+            raise RequestError(OVERLOADED, "Overloaded")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(screen.connection, "prompt", overloaded)
+            await send(pilot, "/echo hello again")
+            await until(pilot, lambda: any(screen.query(NoticeView)))
+
+        # The demo agent echoes the prompt before returning its ID. Both texts match.
+        await send(pilot, "/echo hello")
+        await until(pilot, lambda: state.stop_reason == "end_turn")
+        assert _user_texts(state) == ["/echo hello again", "/echo hello"]
 
 
 async def test_enter_steers_tab_queues_alt_z_withdraws(demo_spec: AgentSpec, workdir: Path) -> None:

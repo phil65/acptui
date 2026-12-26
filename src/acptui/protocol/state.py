@@ -148,6 +148,8 @@ class MessageEntry:
     """For ``session`` messages: the receiving session."""
     delivery: PromptDelivery | None = None
     """For a user message sent while the agent was working: ``steer`` or ``queue``."""
+    rejected: bool = False
+    """A rejected prompt stays in the timeline but no longer awaits an ID."""
 
     @property
     def text(self) -> str:
@@ -784,7 +786,10 @@ class SessionState:
             local = [
                 e
                 for e in self.entries
-                if isinstance(e, MessageEntry) and e.role == "user" and e.message_id is None
+                if isinstance(e, MessageEntry)
+                and e.role == "user"
+                and e.message_id is None
+                and not e.rejected
             ]
             candidates = [*local, *sorted(self.pending, key=lambda e: e.delivery != "steer")]
             adopted = next((e for e in candidates if e.text.startswith(text)), None)
