@@ -517,3 +517,25 @@ def test_a_fork_at_a_cursor_copies_what_comes_before_it() -> None:
     before = state.forked("s4", state.cursors["c3"])
     assert [e.text for e in before.entries if isinstance(e, MessageEntry)] == ["first"]
     assert not before.cursors  # The source's cursors are not the fork's
+
+
+def test_fork_shares_running_shell_command() -> None:
+    """#31: a running shell command in a forked session shares the live ShellCommand."""
+    from acptui.protocol.state import ShellEntry
+    from acptui.shell import ShellCommand
+
+    state = SessionState("s1", "/work")
+    command = ShellCommand("sleep 1 && echo done", "/work")
+    state.add_shell_command(command)
+
+    forked = state.forked("s2")
+    source_entry = next(e for e in state.entries if isinstance(e, ShellEntry))
+    forked_entry = next(e for e in forked.entries if isinstance(e, ShellEntry))
+    assert forked_entry is not source_entry
+    assert forked_entry.command is command
+
+    command.append(b"done\n")
+    command.exit_code = 0
+    assert forked_entry.command.done
+    assert forked_entry.command.exit_code == 0
+    assert bytes(forked_entry.command.output) == b"done\n"

@@ -197,3 +197,31 @@ async def test_clear_view_during_streaming_keeps_current_answer() -> None:
         )
         await pilot.pause()
         assert view.query_one(AgentMessageView).source == "part1 part2"
+
+
+async def test_show_finishes_thoughts_for_idle_session_only() -> None:
+    """#49: showing an idle session finishes its ThoughtViews; a running one stays 'Thinking…'."""
+    idle_state = SessionState("idle", "/work")
+    idle_state.apply(AgentThoughtChunk(message_id="t1", content=TextContent(text="done")))
+    running_state = SessionState("run", "/work")
+    running_state.apply(RunningStateSessionUpdate())
+    running_state.apply(AgentThoughtChunk(message_id="t2", content=TextContent(text="working")))
+
+    app = ConversationApp()
+    async with app.run_test() as pilot:
+        view = app.query_one(ConversationView)
+        view.show(idle_state)
+        await wait_for(lambda: view._queue.empty() and len(view.query(ThoughtView)) == 1)
+        await pilot.pause()
+        assert view.query_one(ThoughtView).title == "Thought"
+
+        view.show(running_state)
+        await wait_for(
+            lambda: (
+                view._queue.empty()
+                and len(view.query(ThoughtView)) == 1
+                and view.query_one(ThoughtView).markdown.source == "working"
+            )
+        )
+        await pilot.pause()
+        assert view.query_one(ThoughtView).title == "Thinking…"

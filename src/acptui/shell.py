@@ -28,6 +28,11 @@ import shutil
 import signal
 import sys
 import tempfile
+from typing import TYPE_CHECKING
+
+
+if TYPE_CHECKING:
+    from typing import Self
 
 
 INIT_TIMEOUT = 10.0
@@ -95,6 +100,10 @@ class ShellCommand:
     def done(self) -> bool:
         """Whether the command finished."""
         return self.exit_code is not None
+
+    def __deepcopy__(self, _memo: dict[int, object]) -> Self:
+        """Keep the same command object: a running command is updated in place."""
+        return self
 
     def append(self, data: bytes) -> None:
         """Add output, keeping at most :data:`MAX_OUTPUT_BYTES`."""

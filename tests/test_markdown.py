@@ -3,6 +3,7 @@
 from typing import TYPE_CHECKING
 
 from aclientp.schema.v2 import Command, ResourceLink, Skill
+from textual.style import Style
 
 from acptui.completion import complete_command
 from acptui.config import Settings
@@ -51,8 +52,39 @@ def test_a_link_whose_text_is_its_target_is_not_repeated() -> None:
 def test_link_is_web() -> None:
     assert link_is_web("https://example.com")
     assert link_is_web("HTTP://example.com")
+    assert link_is_web("http://localhost:8080/path")
+    assert not link_is_web("")
+    assert not link_is_web("http://")
+    assert not link_is_web("https://")
     assert not link_is_web("file:///etc/passwd")
     assert not link_is_web("vscode://open")
+    assert not link_is_web("ssh://attacker.example")
+    assert not link_is_web("command:rm")
+    assert not link_is_web("https://example.com\x1b]0;pwned")
+
+
+def test_inline_markdown_only_links_web_urls() -> None:
+    """#63: OSC 8 hyperlinks are emitted only for safe http(s) URLs with a host."""
+    web = inline_markdown("[Docs](https://example.com/guide)")
+    assert web.plain == "Docs (https://example.com/guide)"
+    assert any(
+        isinstance(span.style, Style) and span.style.link == "https://example.com/guide"
+        for span in web.spans
+    )
+
+    for url in (
+        "ssh://attacker.example",
+        "vscode://file/etc/passwd",
+        "smb://attacker.example/share",
+        "command:rm",
+        "http://",
+    ):
+        rendered = inline_markdown(f"[Click]({url})")
+        assert rendered.plain == f"Click ({url})"
+        assert not any(isinstance(span.style, Style) and span.style.link for span in rendered.spans)
+        assert any(
+            isinstance(span.style, Style) and span.style.underline for span in rendered.spans
+        )
 
 
 def test_plain_text_is_escaped_in_generated_markdown() -> None:

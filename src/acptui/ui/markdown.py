@@ -10,6 +10,7 @@ is hidden), and links are opened only when the user clicks them (see
 """
 
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 from markdown_it import MarkdownIt
 from textual.content import Content
@@ -60,8 +61,14 @@ class AgentMarkdown(Markdown):
 
 
 def link_is_web(href: str) -> bool:
-    """Whether a link target is an ``http(s)`` URL (others need a confirmation)."""
-    return href.lower().startswith(("http://", "https://"))
+    """Whether a link target is an ``http(s)`` URL with a host (others need a confirmation)."""
+    if not href or any(not ch.isprintable() for ch in href):
+        return False
+    try:
+        parts = urlsplit(href)
+    except ValueError:
+        return False
+    return parts.scheme in {"http", "https"} and bool(parts.netloc)
 
 
 _INLINE_STYLES = {
@@ -135,7 +142,7 @@ def _render_inline(children: list[Token], separator: str) -> Content:
         elif kind == "link_open":
             href = str(child.attrs.get("href", ""))
             links.append((href, len(parts)))
-            styles.append(Style(underline=True, link=href or None))
+            styles.append(Style(underline=True, link=href if link_is_web(href) else None))
         elif kind == "link_close" and links:
             styles.pop()
             href, start = links.pop()

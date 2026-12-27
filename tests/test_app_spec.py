@@ -2,7 +2,8 @@
 
 from typing import TYPE_CHECKING
 
-from textual.widgets import Input, OptionList, Switch
+from aclientp.schema.v2 import ProviderCurrentConfig, ProviderInfo
+from textual.widgets import Input, OptionList, Select, Switch
 
 from acptui.config import Settings
 from acptui.protocol.connection import SessionSetup
@@ -283,12 +284,68 @@ async def test_providers_dialog(demo_spec: AgentSpec, workdir: Path) -> None:
         assert isinstance(app.screen, ProviderEditScreen)
         edit = app.screen
         edit.query_one("#base-url", Input).value = "https://openai.example.com"
-        from textual.widgets import Select
-
         edit.query_one("#api-type", Select).value = "openai"
         await pilot.click("#save")
         await until(pilot, lambda: app.screen is providers)
         await until(pilot, lambda: providers.providers["backup"].current is not None)
+
+
+async def test_provider_edit_handles_unsupported_or_empty_current_api_type(
+    demo_spec: AgentSpec, workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#64: ProviderEditScreen does not crash when current.api_type is not in supported."""
+    app = AcpTui(Settings(), workdir, demo_spec)
+    async with app.run_test(size=SIZE) as pilot:
+        screen = await connected(pilot, app)
+        assert screen.connection is not None
+        saved: list[tuple[str, str, str]] = []
+
+        async def fake_set_provider(
+            provider_id: str, api_type: str, base_url: str, headers: dict[str, str]
+        ) -> None:
+            saved.append((provider_id, api_type, base_url))
+
+        monkeypatch.setattr(screen.connection, "set_provider", fake_set_provider)
+
+        # 1) Custom api_type not listed in supported
+        custom = ProviderInfo(
+            provider_id="custom",
+            supported=["openai"],
+            required=False,
+            current=ProviderCurrentConfig(api_type="custom-api", base_url="https://custom.example"),
+        )
+        app.push_screen(ProviderEditScreen(screen.connection, custom))
+        await until(pilot, lambda: isinstance(app.screen, ProviderEditScreen))
+        assert app.screen.query_one("#api-type", Select).value == "custom-api"
+        await pilot.click("#save")
+        await until(pilot, lambda: not isinstance(app.screen, ProviderEditScreen))
+        assert saved == [("custom", "custom-api", "https://custom.example")]
+
+        # 2) Empty supported list with a current api_type
+        legacy = ProviderInfo(
+            provider_id="legacy",
+            supported=[],
+            required=False,
+            current=ProviderCurrentConfig(api_type="legacy-api", base_url="https://legacy.example"),
+        )
+        app.push_screen(ProviderEditScreen(screen.connection, legacy))
+        await until(pilot, lambda: isinstance(app.screen, ProviderEditScreen))
+        assert app.screen.query_one("#api-type", Select).value == "legacy-api"
+        await pilot.press("escape")
+        await until(pilot, lambda: not isinstance(app.screen, ProviderEditScreen))
+
+        # 3) Empty current api_type falls back to Select.NULL
+        empty = ProviderInfo(
+            provider_id="empty",
+            supported=["openai"],
+            required=False,
+            current=ProviderCurrentConfig(api_type="", base_url="https://empty.example"),
+        )
+        app.push_screen(ProviderEditScreen(screen.connection, empty))
+        await until(pilot, lambda: isinstance(app.screen, ProviderEditScreen))
+        assert app.screen.query_one("#api-type", Select).value is Select.NULL
+        await pilot.press("escape")
+        await until(pilot, lambda: not isinstance(app.screen, ProviderEditScreen))
 
 
 async def test_rewind_removes_the_last_exchange_and_gives_the_prompt_back(
