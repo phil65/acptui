@@ -395,3 +395,32 @@ async def test_second_shell_command_while_starting_is_rejected(
         assert plain_text(bytes(entry.output)) == "one"
     finally:
         shell.close()
+
+
+@needs_pty
+async def test_running_shell_command_updates_after_fork(
+    demo_spec: AgentSpec, workdir: Path
+) -> None:
+    """#31: a shell command still running across a fork updates and finishes in the fork."""
+    app = AcpTui(Settings(), workdir, demo_spec)
+    async with app.run_test(size=SIZE) as pilot:
+        screen = await connected(pilot, app)
+        source = screen.state
+        assert source is not None
+        await screen._run_shell("echo started; sleep 0.5; echo finished")
+        await until(pilot, lambda: bool(screen.query(ShellView)))
+        await until(pilot, lambda: b"started" in screen.query_one(ShellView).command.output)
+        await screen._fork(source, None)
+        assert screen.state is not None
+        assert screen.state is not source
+        await until(pilot, lambda: bool(screen.query(ShellView)))
+        shell_view = screen.query_one(ShellView)
+        await until(pilot, lambda: shell_view.command.done)
+        await until(
+            pilot, lambda: "finished" in str(shell_view.query_one("#terminal-text").render())
+        )
+        assert shell_view.command.exit_code == 0
+        await until(
+            pilot, lambda: "exit 0" in str(shell_view.query_one(".terminal-header").render())
+        )
+        assert "running" not in str(shell_view.query_one(".terminal-header").render())

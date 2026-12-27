@@ -7,9 +7,14 @@ from typing import TYPE_CHECKING
 from aclientp.exceptions import RequestError
 from aclientp.schema.v2 import (
     AgentMessageChunk,
+    AgentThoughtChunk,
     AuthMethodTerminal,
+    IdleStateSessionUpdate,
+    PromptSuggestion,
+    PromptSuggestionsUpdate,
     RunningStateSessionUpdate,
     SessionCancelCapabilities,
+    SessionInfoUpdate,
     SubagentSessionCapabilities,
     SubagentUpdate,
     Terminal,
@@ -27,7 +32,7 @@ from textual.app import SuspendNotSupported
 from acptui.config import Settings
 from acptui.ui.app import AcpTui
 from acptui.ui.screens.session import SubagentScreen
-from acptui.ui.widgets.blocks import SubagentView, ToolCallView
+from acptui.ui.widgets.blocks import SubagentView, ThoughtView, ToolCallView
 from acptui.ui.widgets.terminal import TerminalView
 from tests.test_app import SIZE, connected, until
 
@@ -367,3 +372,115 @@ async def test_terminal_login_checks_exit_code_and_suspend_error(
         await screen.login("term-auth")
         assert not any("Logged in" in n for n in notices)
         assert any("exit code 1" in n for n in notices)
+
+
+async def test_switching_session_resets_title_suggestion_and_thoughts(
+    demo_spec: AgentSpec, workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#49: switching/renaming/resuming/forking updates terminal title, suggestions, thoughts."""
+    app = AcpTui(Settings(), workdir, demo_spec)
+    async with app.run_test(size=SIZE) as pilot:
+        screen = await connected(pilot, app)
+        assert screen.state is not None
+        assert screen.connection is not None
+        first_sid = screen.state.session_id
+
+        # Initial session sets the terminal title
+        await until(pilot, lambda: app._terminal_title == "acptui · Demo agent")
+
+        # Title, suggestion, and a completed thought in session 1
+        screen.session_update(
+            UpdateSessionNotification(
+                session_id=first_sid, update=SessionInfoUpdate(title="First title")
+            )
+        )
+        screen.session_update(
+            UpdateSessionNotification(
+                session_id=first_sid,
+                update=PromptSuggestionsUpdate(
+                    suggestions=[PromptSuggestion(prompt=[TextContent(text="run the tests")])]
+                ),
+            )
+        )
+        screen.session_update(
+            UpdateSessionNotification(session_id=first_sid, update=RunningStateSessionUpdate())
+        )
+        screen.session_update(
+            UpdateSessionNotification(
+                session_id=first_sid,
+                update=AgentThoughtChunk(message_id="t1", content=TextContent(text="hmm")),
+            )
+        )
+        screen.session_update(
+            UpdateSessionNotification(
+                session_id=first_sid, update=IdleStateSessionUpdate(stop_reason="end_turn")
+            )
+        )
+        await until(pilot, lambda: app._terminal_title == "acptui · Demo agent · First title")
+        await until(pilot, lambda: screen.prompt.suggestion == "run the tests")
+        await until(
+            pilot,
+            lambda: (
+                bool(screen.query(ThoughtView)) and screen.query_one(ThoughtView).title == "Thought"
+            ),
+        )
+
+        # Rename updates the terminal title
+        await screen._rename(screen.state, "Renamed")
+        await until(pilot, lambda: app._terminal_title == "acptui · Demo agent · Renamed")
+
+        # Refused resume restores the previous session with finished ThoughtView title
+        orig_resume = screen.connection.resume_session
+
+        async def refuse_resume(session_id: str, setup: SessionSetup | None = None):
+            raise RequestError(-32603, "cannot load")
+
+        monkeypatch.setattr(screen.connection, "resume_session", refuse_resume)
+        await screen._resume("missing-session")
+        await until(
+            pilot, lambda: screen.state is not None and screen.state.session_id == first_sid
+        )
+        await until(
+            pilot,
+            lambda: (
+                bool(screen.query(ThoughtView)) and screen.query_one(ThoughtView).title == "Thought"
+            ),
+        )
+        assert app._terminal_title == "acptui · Demo agent · Renamed"
+        monkeypatch.setattr(screen.connection, "resume_session", orig_resume)
+
+        # Forking shows finished thoughts as "Thought" and clears old title & suggestion
+        await screen._fork(screen.state, None)
+        await until(
+            pilot, lambda: screen.state is not None and screen.state.session_id != first_sid
+        )
+        await until(pilot, lambda: app._terminal_title == "acptui · Demo agent")
+        assert screen.prompt.suggestion == ""
+        await until(
+            pilot,
+            lambda: (
+                bool(screen.query(ThoughtView)) and screen.query_one(ThoughtView).title == "Thought"
+            ),
+        )
+
+        # New session (ctrl+n) clears suggestion and resets terminal title
+        assert screen.state is not None
+        screen.session_update(
+            UpdateSessionNotification(
+                session_id=screen.state.session_id,
+                update=PromptSuggestionsUpdate(
+                    suggestions=[PromptSuggestion(prompt=[TextContent(text="stale suggestion")])]
+                ),
+            )
+        )
+        await until(pilot, lambda: screen.prompt.suggestion == "stale suggestion")
+        await screen._rename(screen.state, "Fork title")
+        await until(pilot, lambda: app._terminal_title == "acptui · Demo agent · Fork title")
+
+        await screen._new_session()
+        await until(pilot, lambda: app._terminal_title == "acptui · Demo agent")
+        assert screen.prompt.suggestion == ""
+
+        # Resuming with a title supplied only by the session list updates the terminal title
+        await screen._resume(first_sid, title="List title")
+        await until(pilot, lambda: app._terminal_title == "acptui · Demo agent · List title")

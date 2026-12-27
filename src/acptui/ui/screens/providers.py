@@ -116,12 +116,16 @@ class ProviderEditScreen(ModalScreen[bool]):
     def compose(self) -> ComposeResult:
         provider = self.provider
         current = provider.current if is_set(provider.current) else None
+        supported = list(provider.supported)
+        api_type = current.api_type if current is not None and current.api_type else Select.NULL
+        if isinstance(api_type, str) and api_type not in supported:
+            supported.append(api_type)
         with Vertical(id="dialog"):
             yield Static(Content(f"Provider {provider.provider_id}"), id="dialog-title")
             yield Static("API type")
             yield Select(
-                [(api, api) for api in provider.supported],
-                value=current.api_type if current is not None else Select.NULL,
+                [(api, api) for api in supported],
+                value=api_type,
                 id="api-type",
             )
             yield Static("Base URL")

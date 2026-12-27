@@ -672,6 +672,8 @@ class SessionScreen(Screen[None]):
             self.prompt.commands = [*state.commands, *CLIENT_COMMANDS]
         self.status.refresh_status()
         self._update_pending()
+        self._show_suggestion()
+        self.post_message(TitleChanged())
         if not replaying:  # else once it is resumed
             self._last_shown = state
             self._pending_after_login = None
@@ -694,6 +696,8 @@ class SessionScreen(Screen[None]):
         self.sidebar.plans.show(None)
         self.status.refresh_status()
         self._update_pending()
+        self._show_suggestion()
+        self.post_message(TitleChanged())
 
     def _session_error(self, exc: RequestError) -> None:
         connection = self._connection()
@@ -768,6 +772,8 @@ class SessionScreen(Screen[None]):
         if title is not None or state.title is None:
             state.title = title or earlier
             self.status.refresh_status()
+            if self.state is state:
+                self.post_message(TitleChanged())
         self.remember(state)
         if is_set(response.config_options):
             self.conversation.push(state.set_config_options(response.config_options))
@@ -1293,8 +1299,20 @@ class SessionScreen(Screen[None]):
 
     def _on_shell_output(self, command: ShellCommand) -> None:
         known = self._shell_entries.get(command)
-        if known is not None and known[0] is self.state:
-            self.conversation.push([EntryChanged(known[1])])
+        entry = known[1] if known is not None and known[0] is self.state else None
+        if entry is None and self.state is not None:
+            entry = next(
+                (
+                    item
+                    for item in reversed(self.state.entries)
+                    if isinstance(item, ShellEntry) and item.command is command
+                ),
+                None,
+            )
+            if entry is not None:
+                self._shell_entries[command] = (self.state, entry)
+        if entry is not None:
+            self.conversation.push([EntryChanged(entry)])
         if command.done:
             self._shell_entries.pop(command, None)
             self.shell_context.append(command)
@@ -1497,6 +1515,7 @@ class SessionScreen(Screen[None]):
     async def _rename(self, state: SessionState, title: str) -> None:
         state.title = await self._connection().set_title(state.session_id, title)
         self.status.refresh_status()
+        self.post_message(TitleChanged())
         self.remember(state)
 
     def action_options(self) -> None:
@@ -1600,10 +1619,8 @@ class SessionScreen(Screen[None]):
         await asyncio.sleep(0)
         self.closing = False
         self.sessions.clear()
-        self.state = self._last_shown = None
-        self.status.state = None
-        self.conversation.show(None)
-        self._update_pending()
+        self._last_shown = None
+        self._show_no_session()
         self.start_agent()
 
     def action_block_cursor(self, step: int) -> None:

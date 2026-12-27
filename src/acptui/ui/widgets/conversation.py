@@ -124,7 +124,10 @@ class ConversationView(VerticalScroll):
         self.state = state
         self._queue.put_nowait(None)
         if state is not None:
-            self._queue.put_nowait([EntryAdded(entry) for entry in state.entries])
+            changes: list[Change] = [EntryAdded(entry) for entry in state.entries]
+            if state.entries and not state.running:
+                changes.append(SessionChanged("activity"))
+            self._queue.put_nowait(changes)
 
     async def _prune(self) -> None:
         if not self.max_blocks or len(self.children) <= self.max_blocks:
