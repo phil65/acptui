@@ -1,0 +1,16 @@
+#:schema https://raw.githubusercontent.com/phil65/repodeck/main/schema/repodeck.schema.json
+schema_version = 1
+
+[[watch]]
+name = "aclientp (pins the ACP schemas)"
+type = "pypi"
+package = "aclientp"
+pin_regex = { file = "uv.lock", pattern = 'name = "aclientp"\nversion = "([^"]+)"' }
+code = ["src/acptui/protocol/"]
+
+[[watch]]
+name = "ACP prompt delivery (RFD)"
+type = "github-pr"
+repo = "agentclientprotocol/agent-client-protocol"
+number = 1261
+code = ["src/acptui/protocol/connection.py"]
