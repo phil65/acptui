@@ -143,47 +143,43 @@ class ThreadSidebar(Vertical):
 
         self._syncing = True
         try:
-            self._thread_ids = [t.id for t in threads]
+            self._thread_ids = [t["id"] for t in threads]
             option_list.clear_options()
             for thread in threads:
                 waiting = thread_needs_attention(thread)
                 running = thread_is_running(thread)
-                unread = thread.id in state.unread_ids
+                unread = thread["id"] in state.unread_ids
                 glyph, style = _status_badge(
-                    thread.status,
+                    thread["status"],
                     waiting=waiting,
                     running=running,
                     unread=unread,
-                    pinned=thread.pinned_at is not None,
+                    pinned=thread.get("pinnedAt") is not None,
                 )
-                proj = state.project_title(thread.project_id)
+                proj = state.project_title(thread["projectId"])
                 title_style = (
-                    "bold" if (waiting or unread or thread.id == state.active_thread_id) else ""
+                    "bold" if (waiting or unread or thread["id"] == state.active_thread_id) else ""
                 )
                 preview_raw = (
-                    thread.pending_runtime_request.prompt
-                    if thread.pending_runtime_request and thread.pending_runtime_request.prompt
-                    else (
-                        thread.latest_visible_message.text
-                        if thread.latest_visible_message and thread.latest_visible_message.text
-                        else thread.status
-                    )
+                    (thread.get("pendingRuntimeRequest") or {}).get("prompt")
+                    or (thread.get("latestVisibleMessage") or {}).get("text")
+                    or thread["status"]
                 )
                 line1 = Content.assemble(
                     Content(f"{glyph} ").stylize(style),
-                    Content(_truncate(thread.title, 28)).stylize(title_style)
+                    Content(_truncate(thread["title"], 28)).stylize(title_style)
                     if title_style
-                    else Content(_truncate(thread.title, 28)),
+                    else Content(_truncate(thread["title"], 28)),
                 )
                 meta_parts = [proj]
-                if thread.branch:
-                    meta_parts.append(thread.branch)
+                if branch := thread.get("branch"):
+                    meta_parts.append(branch)
                 line2 = Content(f"  {' · '.join(meta_parts)}").stylize("$text-muted")
                 line3 = Content(f"  {_truncate(preview_raw, 34)}").stylize(
                     "$warning" if waiting else "$text-muted"
                 )
                 option_list.add_option(
-                    Option(Content("\n").join([line1, line2, line3]), id=thread.id)
+                    Option(Content("\n").join([line1, line2, line3]), id=thread["id"])
                 )
 
             empty.set_class(not threads, "-visible")

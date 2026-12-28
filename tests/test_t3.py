@@ -3,7 +3,7 @@
 import asyncio
 from typing import TYPE_CHECKING
 
-from pyt3client.native import (
+from pyt3client.models import (
     DomainEvent,
     PendingRuntimeRequestSummary,
     ProjectShell,
@@ -44,44 +44,46 @@ def test_workspace_state_sorts_waiting_pinned_running_and_detects_attention() ->
     snap = ShellSnapshot(
         kind="snapshot",
         snapshot=ShellSnapshotData(
-            snapshot_sequence=1,
-            projects=[ProjectShell(id="p1", title="acptui", workspace_root="/srv/acptui")],
+            schemaVersion=2,
+            snapshotSequence=1,
+            archivedThreads=[],
+            projects=[ProjectShell(id="p1", title="acptui", workspaceRoot="/srv/acptui")],
             threads=[
                 ThreadShell(
                     id="t-old",
-                    project_id="p1",
+                    projectId="p1",
                     title="Old",
                     status="idle",
-                    updated_at="2026-01-01T00:00:00Z",
+                    updatedAt="2026-01-01T00:00:00Z",
                 ),
                 ThreadShell(
                     id="t-pin",
-                    project_id="p1",
+                    projectId="p1",
                     title="Pinned",
                     status="idle",
-                    pinned_at="2026-01-02T00:00:00Z",
-                    updated_at="2026-01-02T00:00:00Z",
+                    pinnedAt="2026-01-02T00:00:00Z",
+                    updatedAt="2026-01-02T00:00:00Z",
                 ),
                 ThreadShell(
                     id="t-run",
-                    project_id="p1",
+                    projectId="p1",
                     title="Running",
                     status="running",
-                    updated_at="2026-01-03T00:00:00Z",
+                    updatedAt="2026-01-03T00:00:00Z",
                 ),
                 ThreadShell(
                     id="t-wait",
-                    project_id="p1",
+                    projectId="p1",
                     title="Waiting",
                     status="waiting",
-                    updated_at="2026-01-01T00:00:00Z",
+                    updatedAt="2026-01-01T00:00:00Z",
                 ),
             ],
         ),
     )
     ws.apply_shell(snap)
-    assert [t.id for t in ws.sorted_threads()] == ["t-wait", "t-pin", "t-run", "t-old"]
-    assert [t.id for t in ws.sorted_threads("pin")] == ["t-pin"]
+    assert [t["id"] for t in ws.sorted_threads()] == ["t-wait", "t-pin", "t-run", "t-old"]
+    assert [t["id"] for t in ws.sorted_threads("pin")] == ["t-pin"]
 
     ws.select_thread("t-pin")
     change = ws.apply_shell(
@@ -91,12 +93,10 @@ def test_workspace_state_sorts_waiting_pinned_running_and_detects_attention() ->
             location="active",
             thread=ThreadShell(
                 id="t-run",
-                project_id="p1",
+                projectId="p1",
                 title="Running",
                 status="waiting",
-                pending_runtime_request=PendingRuntimeRequestSummary(
-                    request_id="r1", kind="command"
-                ),
+                pendingRuntimeRequest=PendingRuntimeRequestSummary(requestId="r1", kind="command"),
             ),
         )
     )
@@ -110,7 +110,7 @@ def test_thread_timeline_state_tracks_streaming_upserts() -> None:
     changes = tl.apply(
         ThreadSnapshot(
             kind="snapshot",
-            snapshot_sequence=5,
+            snapshotSequence=5,
             projection={
                 "turnItems": [
                     {
@@ -134,15 +134,15 @@ def test_thread_timeline_state_tracks_streaming_upserts() -> None:
         sequence=6,
         event=DomainEvent(
             type="turn-item.updated",
-            thread_id="t1",
-            payload=TurnItem(
-                id="i2",
-                thread_id="t1",
-                type="assistant_message",
-                status="running",
-                streaming=True,
-                text="Hel",
-            ).model_dump(by_alias=True, exclude_none=True),
+            threadId="t1",
+            payload={
+                "id": "i2",
+                "threadId": "t1",
+                "type": "assistant_message",
+                "status": "running",
+                "streaming": True,
+                "text": "Hel",
+            },
         ),
     )
     ev2 = ThreadEvent(
@@ -150,21 +150,21 @@ def test_thread_timeline_state_tracks_streaming_upserts() -> None:
         sequence=7,
         event=DomainEvent(
             type="turn-item.updated",
-            thread_id="t1",
-            payload=TurnItem(
-                id="i2",
-                thread_id="t1",
-                type="assistant_message",
-                status="completed",
-                streaming=False,
-                text="Hello!",
-            ).model_dump(by_alias=True, exclude_none=True),
+            threadId="t1",
+            payload={
+                "id": "i2",
+                "threadId": "t1",
+                "type": "assistant_message",
+                "status": "completed",
+                "streaming": False,
+                "text": "Hello!",
+            },
         ),
     )
     assert tl.apply(ev1)[0].kind == "item_added"
     assert tl.apply(ev2)[0].kind == "item_updated"
-    assert [it.id for it in tl.ordered_items] == ["i1", "i2"]
-    assert tl.items["i2"].text == "Hello!"
+    assert [it["id"] for it in tl.ordered_items] == ["i1", "i2"]
+    assert tl.items["i2"]["text"] == "Hello!"
 
 
 @pytest.mark.asyncio
@@ -182,7 +182,7 @@ async def test_t3_tui_demo_approval_switch_and_send() -> None:
             b for b in app.query(Button) if b.has_class("approval-btn") and b.name == "accept"
         )
         allow_btn.press()
-        await _until(lambda: app.workspace.threads["thr-approval"].status == "completed")
+        await _until(lambda: app.workspace.threads["thr-approval"]["status"] == "completed")
         await _until(lambda: len(list(app.query(TurnItemWidget))) == 4)
 
         # Send a message in the active thread and receive a streamed reply
@@ -192,9 +192,9 @@ async def test_t3_tui_demo_approval_switch_and_send() -> None:
         await pilot.press("enter")
         await _until(
             lambda: any(
-                "Run tests please" in (w.item.text or "")
+                "Run tests please" in (w.item.get("text") or "")
                 for w in app.query(TurnItemWidget)
-                if w.item.type == "assistant_message"
+                if w.item["type"] == "assistant_message"
             )
         )
 
@@ -217,20 +217,30 @@ def test_threads_of_a_group_are_newest_first() -> None:
     snap = ShellSnapshot(
         kind="snapshot",
         snapshot=ShellSnapshotData(
-            snapshot_sequence=1,
-            projects=[ProjectShell(id="p1", title="acptui", workspace_root="/srv/acptui")],
+            schemaVersion=2,
+            snapshotSequence=1,
+            archivedThreads=[],
+            projects=[ProjectShell(id="p1", title="acptui", workspaceRoot="/srv/acptui")],
             threads=[
                 ThreadShell(
-                    id="a", project_id="p1", title="Old", updated_at="2026-01-01T00:00:00Z"
+                    id="a",
+                    projectId="p1",
+                    title="Old",
+                    status="idle",
+                    updatedAt="2026-01-01T00:00:00Z",
                 ),
                 ThreadShell(
-                    id="b", project_id="p1", title="New", updated_at="2026-02-01T00:00:00Z"
+                    id="b",
+                    projectId="p1",
+                    title="New",
+                    status="idle",
+                    updatedAt="2026-02-01T00:00:00Z",
                 ),
             ],
         ),
     )
     ws.apply_shell(snap)
-    assert [t.id for t in ws.sorted_threads()] == ["b", "a"]
+    assert [t["id"] for t in ws.sorted_threads()] == ["b", "a"]
 
 
 async def test_agent_text_in_items_is_not_textual_markup() -> None:
@@ -239,13 +249,13 @@ async def test_agent_text_in_items_is_not_textual_markup() -> None:
 
     item = TurnItem(
         id="i1",
-        thread_id="t1",
+        threadId="t1",
         type="approval_request",
         status="waiting",
         prompt="Run [/x]?",
         reason="because [/y]",
     )
-    tool = TurnItem(id="i2", thread_id="t1", type="command", status="completed", title="[/z]")
+    tool = TurnItem(id="i2", threadId="t1", type="command", status="completed", title="[/z]")
 
     class ItemsApp(App[None]):
         def compose(self):

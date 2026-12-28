@@ -3,32 +3,28 @@
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal, Protocol
 
-from pyt3client.native import (
-    ProjectShell,
-    Run,
-    RuntimeRequest,
-    ShellProjectRemoved,
-    ShellProjectUpdated,
-    ShellSnapshot,
-    ShellSnapshotRequired,
-    ShellStreamItem,
-    ShellSynchronized,
-    ShellThreadRemoved,
-    ShellThreadUpdated,
-    ThreadEvent,
-    ThreadShell,
-    ThreadSnapshot,
-    ThreadStreamItem,
-    ThreadSynchronized,
-    TurnItem,
-)
+from pyt3client import run_of, runtime_request_of, turn_item_of
 
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Mapping
 
     from pydantic import JsonValue
-    from pyt3client.native import ApprovalDecision, T3NativeClient
+    from pyt3client import T3NativeClient
+    from pyt3client.models import (
+        ApprovalDecision,
+        ProjectShell,
+        Run,
+        RuntimeRequest,
+        ShellStreamItem,
+        ShellThreadUpdated,
+        ThreadEvent,
+        ThreadShell,
+        ThreadSnapshot,
+        ThreadStreamItem,
+        TurnItem,
+    )
+    from pyt3client.tools import ModelSelection
 
 
 AttentionReason = Literal["waiting", "completed", "failed"]
@@ -54,7 +50,7 @@ class T3Backend(Protocol):
         thread_id: str,
         text: str,
         *,
-        model_selection: Mapping[str, JsonValue] | None = None,
+        model_selection: ModelSelection | None = None,
     ) -> int:
         """Send a user message to `thread_id`."""
         ...
@@ -83,14 +79,14 @@ class T3Backend(Protocol):
         project_id: str,
         title: str,
         *,
-        model_selection: Mapping[str, JsonValue],
+        model_selection: ModelSelection,
     ) -> tuple[str, int]:
         """Create a new thread in `project_id`."""
         ...
 
 
 class LiveT3Backend:
-    """Adapter around :class:`pyt3client.native.T3NativeClient`."""
+    """Adapter around :class:`pyt3client.T3NativeClient`."""
 
     def __init__(self, client: T3NativeClient) -> None:
         self._client = client
@@ -112,7 +108,7 @@ class LiveT3Backend:
         thread_id: str,
         text: str,
         *,
-        model_selection: Mapping[str, JsonValue] | None = None,
+        model_selection: ModelSelection | None = None,
     ) -> int:
         """Send a user message to `thread_id`."""
         return await self._client.send_message(thread_id, text, model_selection=model_selection)
@@ -143,7 +139,7 @@ class LiveT3Backend:
         project_id: str,
         title: str,
         *,
-        model_selection: Mapping[str, JsonValue],
+        model_selection: ModelSelection,
     ) -> tuple[str, int]:
         """Create a new thread in `project_id`."""
         return await self._client.create_thread(project_id, title, model_selection=model_selection)
@@ -151,13 +147,13 @@ class LiveT3Backend:
 
 def thread_needs_attention(thread: ThreadShell) -> bool:
     """Whether a thread is waiting on user approval or input."""
-    return thread.status == "waiting" or thread.pending_runtime_request is not None
+    return thread["status"] == "waiting" or thread.get("pendingRuntimeRequest") is not None
 
 
 def thread_is_running(thread: ThreadShell) -> bool:
     """Whether a thread currently has an active run in progress."""
-    return thread.status in {"queued", "preparing", "starting", "running"} or (
-        thread.activity_run_status in {"preparing", "starting", "running"}
+    return thread["status"] in {"queued", "preparing", "starting", "running"} or (
+        thread.get("activityRunStatus") in {"preparing", "starting", "running"}
     )
 
 
@@ -192,69 +188,74 @@ class WorkspaceState:
     def project_title(self, project_id: str) -> str:
         """Human-readable project name for `project_id`."""
         project = self.projects.get(project_id)
-        return project.title if project is not None else project_id
+        return project["title"] if project is not None else project_id
 
     def apply_shell(self, item: ShellStreamItem) -> ShellChange:
         """Apply one `subscribeShell` stream item to workspace state."""
         result = ShellChange(changed=False)
-        match item:
-            case ShellSnapshot():
-                snap = item.snapshot
-                self.sequence = snap.snapshot_sequence
-                self.projects = {p.id: p for p in snap.projects if p.archived_at is None}
-                self.threads = {t.id: t for t in snap.threads if t.deleted_at is None}
+        match item["kind"]:
+            case "snapshot":
+                snap = item["snapshot"]
+                self.sequence = snap["snapshotSequence"]
+                self.projects = {
+                    p["id"]: p for p in snap["projects"] if p.get("archivedAt") is None
+                }
+                self.threads = {t["id"]: t for t in snap["threads"] if t.get("deletedAt") is None}
                 self.archived_threads = {
-                    t.id: t for t in snap.archived_threads if t.deleted_at is None
+                    t["id"]: t for t in snap["archivedThreads"] if t.get("deletedAt") is None
                 }
                 result = ShellChange(changed=True)
-            case ShellProjectUpdated():
-                self.sequence = max(self.sequence, item.sequence)
-                if item.project.archived_at is None:
-                    self.projects[item.project.id] = item.project
+            case "project.updated":
+                self.sequence = max(self.sequence, item["sequence"])
+                project = item["project"]
+                if project.get("archivedAt") is None:
+                    self.projects[project["id"]] = project
                 else:
-                    self.projects.pop(item.project.id, None)
+                    self.projects.pop(project["id"], None)
                 result = ShellChange(changed=True)
-            case ShellProjectRemoved():
-                self.sequence = max(self.sequence, item.sequence)
-                self.projects.pop(item.project_id, None)
+            case "project.removed":
+                self.sequence = max(self.sequence, item["sequence"])
+                self.projects.pop(item["projectId"], None)
                 result = ShellChange(changed=True)
-            case ShellThreadUpdated():
+            case "thread.updated":
                 result = self._apply_thread_updated(item)
-            case ShellThreadRemoved():
-                self.sequence = max(self.sequence, item.sequence)
-                target = self.threads if item.location == "active" else self.archived_threads
-                target.pop(item.thread_id, None)
-                self.unread_ids.discard(item.thread_id)
+            case "thread.removed":
+                self.sequence = max(self.sequence, item["sequence"])
+                target = self.threads if item["location"] == "active" else self.archived_threads
+                target.pop(item["threadId"], None)
+                self.unread_ids.discard(item["threadId"])
                 result = ShellChange(changed=True)
-            case ShellSynchronized():
+            case "synchronized":
                 self.synchronized = True
-            case ShellSnapshotRequired():
+            case "snapshot-required":
                 result = ShellChange(changed=False, needs_resubscribe=True)
-            case _:
+            case _:  # a kind that a newer server added
                 pass
         return result
 
     def _apply_thread_updated(self, item: ShellThreadUpdated) -> ShellChange:
-        self.sequence = max(self.sequence, item.sequence)
-        thread = item.thread
-        if item.location == "archive":
-            self.threads.pop(thread.id, None)
-            self.archived_threads[thread.id] = thread
-            self.unread_ids.discard(thread.id)
+        self.sequence = max(self.sequence, item["sequence"])
+        thread = item["thread"]
+        if item["location"] == "archive":
+            self.threads.pop(thread["id"], None)
+            self.archived_threads[thread["id"]] = thread
+            self.unread_ids.discard(thread["id"])
             return ShellChange(changed=True)
 
-        previous = self.threads.get(thread.id)
-        self.archived_threads.pop(thread.id, None)
-        if thread.deleted_at is not None:
-            self.threads.pop(thread.id, None)
-            self.unread_ids.discard(thread.id)
+        previous = self.threads.get(thread["id"])
+        self.archived_threads.pop(thread["id"], None)
+        if thread.get("deletedAt") is not None:
+            self.threads.pop(thread["id"], None)
+            self.unread_ids.discard(thread["id"])
             return ShellChange(changed=True)
 
-        self.threads[thread.id] = thread
+        self.threads[thread["id"]] = thread
         reason = _detect_attention(previous, thread)
-        if reason is not None and thread.id != self.active_thread_id:
-            self.unread_ids.add(thread.id)
-            return ShellChange(changed=True, attention_thread_id=thread.id, attention_reason=reason)
+        if reason is not None and thread["id"] != self.active_thread_id:
+            self.unread_ids.add(thread["id"])
+            return ShellChange(
+                changed=True, attention_thread_id=thread["id"], attention_reason=reason
+            )
         return ShellChange(changed=True)
 
     def sorted_threads(
@@ -268,28 +269,31 @@ class WorkspaceState:
         query = filter_text.strip().lower()
         rows: list[ThreadShell] = []
         for thread in self.threads.values():
-            if project_id is not None and thread.project_id != project_id:
+            if project_id is not None and thread["projectId"] != project_id:
                 continue
             if query:
-                proj = self.project_title(thread.project_id).lower()
-                preview = (
-                    thread.latest_visible_message.text.lower()
-                    if thread.latest_visible_message and thread.latest_visible_message.text
-                    else ""
-                )
-                if query not in thread.title.lower() and query not in proj and query not in preview:
+                proj = self.project_title(thread["projectId"]).lower()
+                message = thread.get("latestVisibleMessage") or {}
+                preview = (message.get("text") or "").lower()
+                if (
+                    query not in thread["title"].lower()
+                    and query not in proj
+                    and query not in preview
+                ):
                     continue
             rows.append(thread)
 
         def sort_key(t: ThreadShell) -> tuple[int, int, int]:
             waiting = 0 if thread_needs_attention(t) else 1
-            pinned = 0 if t.pinned_at else 1
+            pinned = 0 if t.get("pinnedAt") else 1
             running = 0 if thread_is_running(t) else 1
             # No unique tie-breaker here: the stable sort keeps the newest-first order of
             # the first pass within each group.
             return (waiting, pinned, running)
 
-        rows.sort(key=lambda t: (t.updated_at or t.created_at or "", t.id), reverse=True)
+        rows.sort(
+            key=lambda t: (t.get("updatedAt") or t.get("createdAt") or "", t["id"]), reverse=True
+        )
         rows.sort(key=sort_key)
         return rows
 
@@ -300,9 +304,9 @@ def _detect_attention(previous: ThreadShell | None, current: ThreadShell) -> Att
     if thread_needs_attention(current) and not was_waiting:
         return "waiting"
     was_running = previous is not None and thread_is_running(previous)
-    if was_running and current.status == "failed":
+    if was_running and current["status"] == "failed":
         return "failed"
-    if was_running and current.status in {"completed", "idle"}:
+    if was_running and current["status"] in {"completed", "idle"}:
         return "completed"
     return None
 
@@ -332,7 +336,8 @@ class ThreadTimelineState:
     def is_running(self) -> bool:
         """Whether any run in this thread is currently active."""
         return any(
-            r.status in {"preparing", "queued", "starting", "running"} for r in self.runs.values()
+            r["status"] in {"preparing", "queued", "starting", "running"}
+            for r in self.runs.values()
         )
 
     @property
@@ -342,69 +347,58 @@ class ThreadTimelineState:
 
     def apply(self, stream_item: ThreadStreamItem) -> list[TimelineChange]:
         """Apply one `subscribeThread` stream item."""
-        if isinstance(stream_item, ThreadSnapshot):
-            return self._apply_snapshot(stream_item)
-        if isinstance(stream_item, ThreadEvent):
-            return self._apply_event(stream_item)
-        if isinstance(stream_item, ThreadSynchronized):
-            self.synchronized = True
-            return []
+        match stream_item["kind"]:
+            case "snapshot":
+                return self._apply_snapshot(stream_item)
+            case "event":
+                return self._apply_event(stream_item)
+            case "synchronized":
+                self.synchronized = True
         return []
 
     def _apply_snapshot(self, snapshot: ThreadSnapshot) -> list[TimelineChange]:
-        self.sequence = snapshot.snapshot_sequence
+        self.sequence = snapshot["snapshotSequence"]
         self.items.clear()
         self.order.clear()
         self.runs.clear()
         self.requests.clear()
 
-        proj = snapshot.projection
-        raw_items = proj.get("turnItems") or proj.get("items") or []
-        if isinstance(raw_items, list):
-            for raw in raw_items:
-                if isinstance(raw, dict):
-                    item = TurnItem.model_validate(raw)
-                    self._upsert_item(item)
-
-        raw_runs = proj.get("runs") or []
-        if isinstance(raw_runs, list):
-            for raw in raw_runs:
-                if isinstance(raw, dict):
-                    run = Run.model_validate(raw)
-                    self.runs[run.id] = run
-
-        raw_requests = proj.get("runtimeRequests") or proj.get("pendingRuntimeRequests") or []
-        if isinstance(raw_requests, list):
-            for raw in raw_requests:
-                if isinstance(raw, dict):
-                    req = RuntimeRequest.model_validate(raw)
-                    self.requests[req.id] = req
+        proj = snapshot["projection"]
+        items: list[TurnItem] = proj.get("turnItems") or proj.get("items") or []
+        for item in items:
+            self._upsert_item(item)
+        runs: list[Run] = proj.get("runs") or []
+        self.runs.update({run["id"]: run for run in runs})
+        requests: list[RuntimeRequest] = (
+            proj.get("runtimeRequests") or proj.get("pendingRuntimeRequests") or []
+        )
+        self.requests.update({req["id"]: req for req in requests})
 
         return [TimelineChange(kind="reset")]
 
     def _apply_event(self, event_item: ThreadEvent) -> list[TimelineChange]:
-        self.sequence = max(self.sequence, event_item.sequence)
-        ev = event_item.event
+        self.sequence = max(self.sequence, event_item["sequence"])
+        ev = event_item["event"]
         changes: list[TimelineChange] = []
 
-        if (turn_item := ev.turn_item()) is not None:
-            existed = turn_item.id in self.items
+        if (turn_item := turn_item_of(ev)) is not None:
+            existed = turn_item["id"] in self.items
             self._upsert_item(turn_item)
             changes.append(
                 TimelineChange(
-                    kind="item_updated" if existed else "item_added", item_id=turn_item.id
+                    kind="item_updated" if existed else "item_added", item_id=turn_item["id"]
                 )
             )
-        elif (run := ev.run()) is not None:
-            self.runs[run.id] = run
+        elif (run := run_of(ev)) is not None:
+            self.runs[run["id"]] = run
             changes.append(TimelineChange(kind="status_changed"))
-        elif (req := ev.runtime_request()) is not None:
-            self.requests[req.id] = req
-            changes.append(TimelineChange(kind="request_updated", request_id=req.id))
+        elif (req := runtime_request_of(ev)) is not None:
+            self.requests[req["id"]] = req
+            changes.append(TimelineChange(kind="request_updated", request_id=req["id"]))
 
         return changes
 
     def _upsert_item(self, item: TurnItem) -> None:
-        if item.id not in self.items:
-            self.order.append(item.id)
-        self.items[item.id] = item
+        if item["id"] not in self.items:
+            self.order.append(item["id"])
+        self.items[item["id"]] = item

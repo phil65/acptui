@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from pyt3client.native import (
+from pyt3client.models import (
     ApprovalOption,
     DomainEvent,
     LatestVisibleMessageSummary,
@@ -28,7 +28,8 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Mapping
 
     from pydantic import JsonValue
-    from pyt3client.native import ApprovalDecision, ShellStreamItem, ThreadStreamItem
+    from pyt3client.models import ApprovalDecision, ShellStreamItem, ThreadStreamItem
+    from pyt3client.tools import ModelSelection
 
 
 def _iso_now() -> str:
@@ -49,8 +50,8 @@ class DemoT3Backend:
             "proj-acptui": ProjectShell(
                 id="proj-acptui",
                 title="acptui",
-                workspace_root="/home/dev/oss/acptui",
-                default_model_selection={
+                workspaceRoot="/home/dev/oss/acptui",
+                defaultModelSelection={
                     "instanceId": "claude-main",
                     "model": "claude-sonnet-4-5",
                 },
@@ -58,8 +59,8 @@ class DemoT3Backend:
             "proj-pyt3": ProjectShell(
                 id="proj-pyt3",
                 title="pyt3client",
-                workspace_root="/home/dev/oss/pyt3client",
-                default_model_selection={
+                workspaceRoot="/home/dev/oss/pyt3client",
+                defaultModelSelection={
                     "instanceId": "codex-main",
                     "model": "gpt-5.3-codex",
                 },
@@ -69,48 +70,48 @@ class DemoT3Backend:
         self._threads: dict[str, ThreadShell] = {
             "thr-approval": ThreadShell(
                 id="thr-approval",
-                project_id="proj-acptui",
+                projectId="proj-acptui",
                 title="Clean up stale build artifacts",
                 status="waiting",
                 branch="feat/t3-tui",
-                model_selection={"instanceId": "claude-main", "model": "claude-sonnet-4-5"},
-                pending_runtime_request=PendingRuntimeRequestSummary(
-                    request_id="req-clean-1",
+                modelSelection={"instanceId": "claude-main", "model": "claude-sonnet-4-5"},
+                pendingRuntimeRequest=PendingRuntimeRequestSummary(
+                    requestId="req-clean-1",
                     kind="command",
                     prompt="rm -rf dist/ .cache/old-build",
                 ),
-                latest_visible_message=LatestVisibleMessageSummary(
+                latestVisibleMessage=LatestVisibleMessageSummary(
                     text="Waiting for approval: rm -rf dist/ .cache/old-build",
                     role="assistant",
                 ),
-                updated_at="2026-11-24T05:30:00Z",
+                updatedAt="2026-11-24T05:30:00Z",
             ),
             "thr-streaming": ThreadShell(
                 id="thr-streaming",
-                project_id="proj-pyt3",
+                projectId="proj-pyt3",
                 title="Add subscribeShell native stream",
                 status="completed",
                 branch="main",
-                pinned_at="2026-11-24T05:00:00Z",
-                model_selection={"instanceId": "codex-main", "model": "gpt-5.3-codex"},
-                latest_visible_message=LatestVisibleMessageSummary(
+                pinnedAt="2026-11-24T05:00:00Z",
+                modelSelection={"instanceId": "codex-main", "model": "gpt-5.3-codex"},
+                latestVisibleMessage=LatestVisibleMessageSummary(
                     text="Added `subscribe_shell()` and 210 tests pass.",
                     role="assistant",
                 ),
-                updated_at="2026-11-24T05:25:00Z",
+                updatedAt="2026-11-24T05:25:00Z",
             ),
             "thr-review": ThreadShell(
                 id="thr-review",
-                project_id="proj-acptui",
+                projectId="proj-acptui",
                 title="Investigate slow Markdown rendering",
                 status="idle",
                 branch="perf/markdown",
-                model_selection={"instanceId": "claude-main", "model": "claude-opus-4-5"},
-                latest_visible_message=LatestVisibleMessageSummary(
+                modelSelection={"instanceId": "claude-main", "model": "claude-opus-4-5"},
+                latestVisibleMessage=LatestVisibleMessageSummary(
                     text="StreamingMarkdown.sync() batches updates cleanly.",
                     role="assistant",
                 ),
-                updated_at="2026-11-24T04:50:00Z",
+                updatedAt="2026-11-24T04:50:00Z",
             ),
         }
 
@@ -118,25 +119,25 @@ class DemoT3Backend:
             "thr-approval": [
                 TurnItem(
                     id="item-a1",
-                    thread_id="thr-approval",
+                    threadId="thr-approval",
                     type="user_message",
                     status="completed",
                     text="Remove the stale build directories so `uv build` starts fresh.",
                 ),
                 TurnItem(
                     id="item-a2",
-                    thread_id="thr-approval",
+                    threadId="thr-approval",
                     type="reasoning",
                     status="completed",
                     text="Checking `dist/` and `.cache/old-build` before running `rm -rf`.",
                 ),
                 TurnItem(
                     id="item-a3",
-                    thread_id="thr-approval",
+                    threadId="thr-approval",
                     type="approval_request",
                     status="waiting",
-                    request_id="req-clean-1",
-                    request_kind="command",
+                    requestId="req-clean-1",
+                    requestKind="command",
                     title="Run shell command",
                     prompt="rm -rf dist/ .cache/old-build",
                     reason="Deletes two build directories inside the workspace.",
@@ -150,14 +151,14 @@ class DemoT3Backend:
             "thr-streaming": [
                 TurnItem(
                     id="item-s1",
-                    thread_id="thr-streaming",
+                    threadId="thr-streaming",
                     type="user_message",
                     status="completed",
-                    text="Add `subscribe_shell()` and command helpers to `pyt3client.native`.",
+                    text="Add `subscribe_shell()` and command helpers to `pyt3client`.",
                 ),
                 TurnItem(
                     id="item-s2",
-                    thread_id="thr-streaming",
+                    threadId="thr-streaming",
                     type="command_execution",
                     status="completed",
                     title="uv run pytest -q",
@@ -165,7 +166,7 @@ class DemoT3Backend:
                 ),
                 TurnItem(
                     id="item-s3",
-                    thread_id="thr-streaming",
+                    threadId="thr-streaming",
                     type="assistant_message",
                     status="completed",
                     streaming=False,
@@ -180,14 +181,14 @@ class DemoT3Backend:
             "thr-review": [
                 TurnItem(
                     id="item-r1",
-                    thread_id="thr-review",
+                    threadId="thr-review",
                     type="user_message",
                     status="completed",
                     text="Why did streaming Markdown lag on large diffs?",
                 ),
                 TurnItem(
                     id="item-r2",
-                    thread_id="thr-review",
+                    threadId="thr-review",
                     type="assistant_message",
                     status="completed",
                     streaming=False,
@@ -215,7 +216,7 @@ class DemoT3Backend:
     def _upsert_item(self, thread_id: str, item: TurnItem) -> int:
         items = self._items.setdefault(thread_id, [])
         for idx, existing in enumerate(items):
-            if existing.id == item.id:
+            if existing["id"] == item["id"]:
                 items[idx] = item
                 break
         else:
@@ -228,15 +229,15 @@ class DemoT3Backend:
                 sequence=seq,
                 event=DomainEvent(
                     type="turn-item.updated",
-                    thread_id=thread_id,
-                    payload=item.model_dump(by_alias=True, exclude_none=True),
+                    threadId=thread_id,
+                    payload=dict(item),
                 ),
             ),
         )
         return seq
 
     def _update_thread_shell(self, thread: ThreadShell) -> int:
-        self._threads[thread.id] = thread
+        self._threads[thread["id"]] = thread
         seq = self._next_seq()
         self._emit_shell(
             ShellThreadUpdated(
@@ -259,11 +260,11 @@ class DemoT3Backend:
             yield ShellSnapshot(
                 kind="snapshot",
                 snapshot=ShellSnapshotData(
-                    schema_version=2,
-                    snapshot_sequence=self._seq,
+                    schemaVersion=2,
+                    snapshotSequence=self._seq,
                     projects=list(self._projects.values()),
                     threads=list(self._threads.values()),
-                    archived_threads=[],
+                    archivedThreads=[],
                 ),
             )
             yield ShellSynchronized(kind="synchronized")
@@ -281,17 +282,11 @@ class DemoT3Backend:
         queue: asyncio.Queue[ThreadStreamItem] = asyncio.Queue()
         self._thread_queues.setdefault(thread_id, []).append(queue)
         try:
-            items = [
-                it.model_dump(by_alias=True, exclude_none=True)
-                for it in self._items.get(thread_id, [])
-            ]
-            runs = [
-                r.model_dump(by_alias=True, exclude_none=True)
-                for r in self._runs.get(thread_id, [])
-            ]
+            items = list(self._items.get(thread_id, []))
+            runs = list(self._runs.get(thread_id, []))
             yield ThreadSnapshot(
                 kind="snapshot",
-                snapshot_sequence=self._seq,
+                snapshotSequence=self._seq,
                 projection={"turnItems": items, "runs": runs},
             )
             yield ThreadSynchronized(kind="synchronized")
@@ -307,7 +302,7 @@ class DemoT3Backend:
         thread_id: str,
         text: str,
         *,
-        model_selection: Mapping[str, JsonValue] | None = None,
+        model_selection: ModelSelection | None = None,
     ) -> int:
         """Record the user message and stream a simulated assistant reply."""
         _ = model_selection
@@ -315,7 +310,7 @@ class DemoT3Backend:
             thread_id,
             TurnItem(
                 id=f"item-u-{uuid4().hex[:8]}",
-                thread_id=thread_id,
+                threadId=thread_id,
                 type="user_message",
                 status="completed",
                 text=text,
@@ -330,16 +325,13 @@ class DemoT3Backend:
         if thread is None:
             return
         run_id = f"run-{uuid4().hex[:8]}"
-        self._update_run(thread_id, Run(id=run_id, thread_id=thread_id, status="running"))
-        self._update_thread_shell(
-            thread.model_copy(
-                update={
-                    "status": "running",
-                    "active_run_id": run_id,
-                    "updated_at": _iso_now(),
-                }
-            )
-        )
+        self._update_run(thread_id, Run(id=run_id, threadId=thread_id, status="running"))
+        self._update_thread_shell({
+            **thread,
+            "status": "running",
+            "activeRunId": run_id,
+            "updatedAt": _iso_now(),
+        })
 
         reply_id = f"item-m-{uuid4().hex[:8]}"
         chunks = [
@@ -358,8 +350,8 @@ class DemoT3Backend:
                     thread_id,
                     TurnItem(
                         id=reply_id,
-                        thread_id=thread_id,
-                        run_id=run_id,
+                        threadId=thread_id,
+                        runId=run_id,
                         type="assistant_message",
                         status="running",
                         streaming=True,
@@ -370,46 +362,40 @@ class DemoT3Backend:
                 thread_id,
                 TurnItem(
                     id=reply_id,
-                    thread_id=thread_id,
-                    run_id=run_id,
+                    threadId=thread_id,
+                    runId=run_id,
                     type="assistant_message",
                     status="completed",
                     streaming=False,
                     text=acc,
                 ),
             )
-            self._update_run(thread_id, Run(id=run_id, thread_id=thread_id, status="completed"))
+            self._update_run(thread_id, Run(id=run_id, threadId=thread_id, status="completed"))
             latest = self._threads[thread_id]
-            self._update_thread_shell(
-                latest.model_copy(
-                    update={
-                        "status": "completed",
-                        "active_run_id": None,
-                        "latest_visible_message": LatestVisibleMessageSummary(
-                            text=acc.splitlines()[0], role="assistant"
-                        ),
-                        "updated_at": _iso_now(),
-                    }
-                )
-            )
+            self._update_thread_shell({
+                **latest,
+                "status": "completed",
+                "activeRunId": None,
+                "latestVisibleMessage": LatestVisibleMessageSummary(
+                    text=acc.splitlines()[0], role="assistant"
+                ),
+                "updatedAt": _iso_now(),
+            })
         except asyncio.CancelledError:
-            self._update_run(thread_id, Run(id=run_id, thread_id=thread_id, status="interrupted"))
+            self._update_run(thread_id, Run(id=run_id, threadId=thread_id, status="interrupted"))
             latest = self._threads[thread_id]
-            self._update_thread_shell(
-                latest.model_copy(
-                    update={
-                        "status": "interrupted",
-                        "active_run_id": None,
-                        "updated_at": _iso_now(),
-                    }
-                )
-            )
+            self._update_thread_shell({
+                **latest,
+                "status": "interrupted",
+                "activeRunId": None,
+                "updatedAt": _iso_now(),
+            })
             raise
 
     def _update_run(self, thread_id: str, run: Run) -> None:
         runs = self._runs.setdefault(thread_id, [])
         for idx, existing in enumerate(runs):
-            if existing.id == run.id:
+            if existing["id"] == run["id"]:
                 runs[idx] = run
                 break
         else:
@@ -421,9 +407,9 @@ class DemoT3Backend:
                 sequence=self._next_seq(),
                 event=DomainEvent(
                     type="run.updated",
-                    thread_id=thread_id,
-                    run_id=run.id,
-                    payload=run.model_dump(by_alias=True, exclude_none=True),
+                    threadId=thread_id,
+                    runId=run["id"],
+                    payload=dict(run),
                 ),
             ),
         )
@@ -439,7 +425,7 @@ class DemoT3Backend:
         """Record a visit timestamp."""
         thread = self._threads.get(thread_id)
         if thread is not None:
-            self._threads[thread_id] = thread.model_copy(update={"last_visited_at": _iso_now()})
+            self._threads[thread_id] = {**thread, "lastVisitedAt": _iso_now()}
         return self._next_seq()
 
     async def respond_to_request(
@@ -453,9 +439,8 @@ class DemoT3Backend:
         """Resolve a pending approval request and emit a follow-up assistant note."""
         _ = answers
         for item in self._items.get(thread_id, []):
-            if item.request_id == request_id:
-                resolved = item.model_copy(update={"status": "completed"})
-                self._upsert_item(thread_id, resolved)
+            if item.get("requestId") == request_id:
+                self._upsert_item(thread_id, {**item, "status": "completed"})
                 break
         verb = (
             "Approved" if decision in {"accept", "acceptForSession", "acceptAlways"} else "Declined"
@@ -465,7 +450,7 @@ class DemoT3Backend:
             thread_id,
             TurnItem(
                 id=f"item-res-{uuid4().hex[:8]}",
-                thread_id=thread_id,
+                threadId=thread_id,
                 type="assistant_message",
                 status="completed",
                 streaming=False,
@@ -474,18 +459,13 @@ class DemoT3Backend:
         )
         thread = self._threads.get(thread_id)
         if thread is not None:
-            self._update_thread_shell(
-                thread.model_copy(
-                    update={
-                        "status": "completed",
-                        "pending_runtime_request": None,
-                        "latest_visible_message": LatestVisibleMessageSummary(
-                            text=reply, role="assistant"
-                        ),
-                        "updated_at": _iso_now(),
-                    }
-                )
-            )
+            self._update_thread_shell({
+                **thread,
+                "status": "completed",
+                "pendingRuntimeRequest": None,
+                "latestVisibleMessage": LatestVisibleMessageSummary(text=reply, role="assistant"),
+                "updatedAt": _iso_now(),
+            })
         return seq
 
     async def create_thread(
@@ -493,18 +473,18 @@ class DemoT3Backend:
         project_id: str,
         title: str,
         *,
-        model_selection: Mapping[str, JsonValue],
+        model_selection: ModelSelection,
     ) -> tuple[str, int]:
         """Create a new thread in `project_id`."""
         tid = f"thr-{uuid4().hex[:8]}"
         thread = ThreadShell(
             id=tid,
-            project_id=project_id,
+            projectId=project_id,
             title=title,
             status="idle",
-            model_selection=dict(model_selection),
-            created_at=_iso_now(),
-            updated_at=_iso_now(),
+            modelSelection={**model_selection},
+            createdAt=_iso_now(),
+            updatedAt=_iso_now(),
         )
         self._items[tid] = []
         self._runs[tid] = []

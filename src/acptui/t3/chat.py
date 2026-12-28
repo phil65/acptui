@@ -13,7 +13,7 @@ from acptui.ui.markdown import AgentMarkdown
 
 
 if TYPE_CHECKING:
-    from pyt3client.native import ApprovalDecision, ThreadShell, TurnItem
+    from pyt3client.models import ApprovalDecision, ThreadShell, TurnItem
     from textual.app import ComposeResult
 
     from acptui.t3.state import ThreadTimelineState
@@ -21,13 +21,10 @@ if TYPE_CHECKING:
 
 def _item_body(item: TurnItem) -> str:
     """Extract best-effort display text for a non-message TurnItem."""
-    if item.text:
-        return item.text
-    if item.prompt:
-        return item.prompt
-    extra = item.model_extra or {}
+    if text := item.get("text") or item.get("prompt"):
+        return text
     for key in ("command", "output", "diff", "summary", "detail", "message"):
-        val = extra.get(key)
+        val = item.get(key)
         if isinstance(val, str) and val.strip():
             return val
     return ""
@@ -129,35 +126,35 @@ class TurnItemWidget(Vertical):
         self._apply_classes()
 
     def _apply_classes(self) -> None:
-        kind = self.item.type
+        kind = self.item["type"]
         self.set_class(kind == "user_message", "-user")
         self.set_class(kind in {"assistant_message", "proposed_plan"}, "-assistant")
         self.set_class(kind in {"approval_request", "user_input_request"}, "-approval")
         self.set_class(kind == "error", "-error")
 
     def compose(self) -> ComposeResult:
-        """Build widgets according to `item.type`."""
+        """Build widgets according to the item's type."""
         item = self.item
-        kind = item.type
+        kind = item["type"]
 
         if kind == "user_message":
             yield Static("You", classes="item-label")
-            self._last_text = item.text or ""
+            self._last_text = item.get("text") or ""
             yield AgentMarkdown(self._last_text, classes="item-md")
             return
 
         if kind in {"assistant_message", "proposed_plan"}:
-            suffix = " · streaming…" if item.streaming else ""
+            suffix = " · streaming…" if item.get("streaming") else ""
             label = "Plan" if kind == "proposed_plan" else "Assistant"
             yield Static(f"{label}{suffix}", classes="item-label")
-            self._last_text = item.text or ""
+            self._last_text = item.get("text") or ""
             yield AgentMarkdown(self._last_text, classes="item-md")
             return
 
         if kind == "reasoning":
-            title = "Thinking…" if item.streaming else "Reasoning"
-            self._last_text = item.text or ""
-            with Collapsible(title=title, collapsed=not bool(item.streaming)):
+            title = "Thinking…" if item.get("streaming") else "Reasoning"
+            self._last_text = item.get("text") or ""
+            with Collapsible(title=title, collapsed=not bool(item.get("streaming"))):
                 yield AgentMarkdown(self._last_text, classes="item-md")
             return
 
@@ -167,40 +164,40 @@ class TurnItemWidget(Vertical):
 
         if kind in {"error", "system_notice"}:
             label = "Error" if kind == "error" else "Notice"
-            yield Static(f"{_status_icon(item.status)} {label}", classes="item-label")
-            yield Static(Content(_item_body(item) or (item.title or "")), classes="tool-body")
+            yield Static(f"{_status_icon(item['status'])} {label}", classes="item-label")
+            yield Static(Content(_item_body(item) or item.get("title") or ""), classes="tool-body")
             return
 
         # Tool / command / file change / search / checkpoint / subagent
-        heading = f"{_status_icon(item.status)} {item.title or kind.replace('_', ' ')}"
+        heading = f"{_status_icon(item['status'])} {item.get('title') or kind.replace('_', ' ')}"
         body = _item_body(item)
         with Collapsible(title=escape(heading), collapsed=True):  # the title is markup
             yield Static(Content(body or "(no output)"), classes="tool-body")
 
     def _compose_approval(self, item: TurnItem) -> ComposeResult:
         status_label = (
-            "Approval required" if item.status == "waiting" else f"Approval ({item.status})"
+            "Approval required" if item["status"] == "waiting" else f"Approval ({item['status']})"
         )
-        kind_tag = f" · {item.request_kind}" if item.request_kind else ""
+        kind_tag = f" · {kind}" if (kind := item.get("requestKind")) else ""
         yield Static(Content(f"◆ {status_label}{kind_tag}"), classes="item-label")
-        if item.prompt or item.title:
-            yield Static(Content(item.prompt or item.title or ""), classes="approval-prompt")
-        if item.reason:
-            yield Static(Content(item.reason), classes="approval-reason")
-        if item.status == "waiting" and item.request_id:
-            options = item.options or []
+        if prompt := item.get("prompt") or item.get("title"):
+            yield Static(Content(prompt), classes="approval-prompt")
+        if reason := item.get("reason"):
+            yield Static(Content(reason), classes="approval-reason")
+        if item["status"] == "waiting" and item.get("requestId"):
+            options = item.get("options") or []
             with Horizontal(classes="approval-buttons"):
                 if options:
                     for opt in options:
                         variant = (
                             "success"
-                            if opt.decision in {"accept", "acceptForSession", "acceptAlways"}
+                            if opt["decision"] in {"accept", "acceptForSession", "acceptAlways"}
                             else "error"
                         )
                         yield Button(
-                            Content(opt.label),
+                            Content(opt["label"]),
                             variant=variant,
-                            name=opt.decision,
+                            name=opt["decision"],
                             classes="approval-btn",
                         )
                 else:
@@ -215,43 +212,47 @@ class TurnItemWidget(Vertical):
 
     async def sync_item(self, item: TurnItem) -> None:
         """Update this widget in place from a newer :class:`TurnItem`."""
-        prev_status = self.item.status
+        prev_status = self.item["status"]
         self.item = item
         self._apply_classes()
 
-        if item.type in {"user_message", "assistant_message", "proposed_plan"}:
+        if item["type"] in {"user_message", "assistant_message", "proposed_plan"}:
             md_list = list(self.query(AgentMarkdown))
             label_list = list(self.query(".item-label"))
-            if label_list and item.type in {"assistant_message", "proposed_plan"}:
-                base = "Plan" if item.type == "proposed_plan" else "Assistant"
-                suffix = " · streaming…" if item.streaming else ""
+            if label_list and item["type"] in {"assistant_message", "proposed_plan"}:
+                base = "Plan" if item["type"] == "proposed_plan" else "Assistant"
+                suffix = " · streaming…" if item.get("streaming") else ""
                 cast("Static", label_list[0]).update(f"{base}{suffix}")
-            new_text = item.text or ""
+            new_text = item.get("text") or ""
             if md_list and new_text != self._last_text:
                 self._last_text = new_text
                 await md_list[0].update(new_text)
             return
 
-        if item.type == "reasoning":
+        if item["type"] == "reasoning":
             md_list = list(self.query(AgentMarkdown))
-            new_text = item.text or ""
+            new_text = item.get("text") or ""
             if md_list and new_text != self._last_text:
                 self._last_text = new_text
                 await md_list[0].update(new_text)
             return
 
-        if prev_status != item.status or item.type in {"approval_request", "user_input_request"}:
+        if prev_status != item["status"] or item["type"] in {
+            "approval_request",
+            "user_input_request",
+        }:
             await self.recompose()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         """Forward inline approval button presses."""
         if not event.button.has_class("approval-btn"):
             return
-        if not self.item.request_id or not event.button.name:
+        request_id = self.item.get("requestId")
+        if not request_id or not event.button.name:
             return
         event.stop()
         decision = cast("ApprovalDecision", event.button.name)
-        self.post_message(ApprovalDecisionMade(self.item.thread_id, self.item.request_id, decision))
+        self.post_message(ApprovalDecisionMade(self.item["threadId"], request_id, decision))
 
 
 class ComposerTextArea(TextArea):
@@ -399,32 +400,27 @@ class ThreadChatPane(Vertical):
             return
 
         meta = [project_title] if project_title else []
-        if thread.branch:
-            meta.append(thread.branch)
-        model = (
-            str(thread.model_selection.get("model"))
-            if thread.model_selection and thread.model_selection.get("model")
-            else ""
-        )
-        if model:
-            meta.append(model)
+        if branch := thread.get("branch"):
+            meta.append(branch)
+        if model := (thread.get("modelSelection") or {}).get("model"):
+            meta.append(str(model))
         meta_str = f"  ({' · '.join(meta)})" if meta else ""
         title_w.update(
             Content.assemble(
-                Content(thread.title).stylize("bold"),
+                Content(thread["title"]).stylize("bold"),
                 Content(meta_str).stylize("$text-muted"),
             )
         )
-        is_running = running or thread.status in {"queued", "preparing", "starting", "running"}
+        is_running = running or thread["status"] in {"queued", "preparing", "starting", "running"}
         status_style = (
             "bold $warning"
-            if thread.status == "waiting"
+            if thread["status"] == "waiting"
             else "bold $accent"
             if is_running
             else "$text-muted"
         )
         status_w.update(
-            Content(f"{_status_icon(thread.status)} {thread.status}").stylize(status_style)
+            Content(f"{_status_icon(thread['status'])} {thread['status']}").stylize(status_style)
         )
         stop_btn.set_class(is_running, "-visible")
 
@@ -443,7 +439,7 @@ class ThreadChatPane(Vertical):
         widgets: list[TurnItemWidget] = []
         for item in items:
             widget = TurnItemWidget(item)
-            self._widgets[item.id] = widget
+            self._widgets[item["id"]] = widget
             widgets.append(widget)
         await scroll.mount(*widgets)
         self.call_after_refresh(scroll.scroll_end, animate=False)
@@ -451,14 +447,14 @@ class ThreadChatPane(Vertical):
     async def upsert_item(self, item: TurnItem) -> None:
         """Insert or update a single :class:`TurnItem` in the timeline."""
         scroll = self.query_one("#chat-scroll", VerticalScroll)
-        existing = self._widgets.get(item.id)
+        existing = self._widgets.get(item["id"])
         if existing is not None:
             await existing.sync_item(item)
         else:
             for empty in list(scroll.query("#chat-empty")):
                 await empty.remove()
             widget = TurnItemWidget(item)
-            self._widgets[item.id] = widget
+            self._widgets[item["id"]] = widget
             await scroll.mount(widget)
         self.call_after_refresh(scroll.scroll_end, animate=False)
 

@@ -41,30 +41,27 @@ def _parser(prog: str = "t3tui") -> argparse.ArgumentParser:
 
 def _require_pyt3() -> None:
     try:
-        import pyt3client.native  # noqa: F401
+        import pyt3client.tools  # noqa: F401  # not in 0.x
     except ImportError as exc:
         msg = (
-            "pyt3client[native] is required for T3 Code support: "
-            "install with `pip install 'acptui[t3]'`"
+            "pyt3client is required for T3 Code support: install with `pip install -U 'acptui[t3]'`"
         )
         raise SystemExit(msg) from exc
 
 
 async def _run_login(url: str, pairing_token: str, *, name: str | None, label: str) -> int:
-    from pyt3client.credentials import default_alias, load_native, save_native
-    from pyt3client.native import sign_in_native
+    from pyt3client import CredentialStore, default_alias, sign_in_native
 
     creds = await sign_in_native(url, pairing_token, label=label)
-    saved = load_native()
+    store = CredentialStore()
     alias = name or default_alias(label, creds.base_url)
-    saved[alias] = creds
-    path = save_native(saved)
-    print(f"Saved native sign-in '{alias}' for {creds.base_url} -> {path}")
+    store.update_native(alias, creds)
+    print(f"Saved native sign-in '{alias}' for {creds.base_url} -> {store.path}")
     return 0
 
 
 async def _run_live(base_url: str, token: str, *, label: str) -> None:
-    from pyt3client.native import T3NativeClient
+    from pyt3client import T3NativeClient
 
     from acptui.t3.app import T3Tui
     from acptui.t3.state import LiveT3Backend
@@ -82,10 +79,10 @@ def _resolve_credentials(
     if url and token:
         return url, token, url
 
-    from pyt3client.credentials import StoreError, load_native
+    from pyt3client import CredentialStore, StoreError
 
     try:
-        saved = load_native()
+        saved = CredentialStore().load_native()
     except StoreError as exc:
         raise SystemExit(f"error: {exc}") from exc
 
@@ -101,11 +98,11 @@ def _resolve_credentials(
         if creds is None:
             known = ", ".join(sorted(saved))
             raise SystemExit(f"Unknown environment {env!r}. Saved: {known}")
-        return creds.base_url, creds.access_token.get_secret_value(), env
+        return creds.base_url, creds.access_token, env
 
     if len(saved) == 1:
         alias, creds = next(iter(saved.items()))
-        return creds.base_url, creds.access_token.get_secret_value(), alias
+        return creds.base_url, creds.access_token, alias
 
     known = ", ".join(sorted(saved))
     raise SystemExit(f"Multiple environments saved ({known}); pick one with --env <alias>.")

@@ -20,7 +20,8 @@ from acptui.ui.markdown import AgentMarkdown, link_is_web
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from pyt3client.native import ApprovalDecision, ProjectShell
+    from pyt3client.models import ApprovalDecision, ProjectShell
+    from pyt3client.tools import ModelSelection
     from textual.app import ComposeResult
 
     from acptui.t3.state import T3Backend
@@ -64,7 +65,7 @@ class NewThreadDialog(ModalScreen[tuple[str, str] | None]):
 
     def compose(self) -> ComposeResult:
         """Build project selector and thread title input."""
-        options = [(p.title, p.id) for p in self._projects]
+        options = [(p["title"], p["id"]) for p in self._projects]
         with Vertical(id="new-thread-box"):
             yield Static("New thread", classes="bold")
             yield Label("Project")
@@ -161,7 +162,7 @@ class T3Tui(App[None]):
                         if self.workspace.active_thread_id is None:
                             threads = self.workspace.sorted_threads()
                             if threads:
-                                self._open_thread(threads[0].id)
+                                self._open_thread(threads[0]["id"])
                     if change.attention_thread_id and change.attention_reason:
                         self._notify_background(change.attention_thread_id, change.attention_reason)
                 if not resubscribe:
@@ -174,7 +175,7 @@ class T3Tui(App[None]):
 
     def _notify_background(self, thread_id: str, reason: str) -> None:
         thread = self.workspace.threads.get(thread_id)
-        title = thread.title if thread else thread_id
+        title = thread["title"] if thread else thread_id
         self.bell()
         if reason == "waiting":
             self.notify(f"Approval needed: {title}", severity="warning")
@@ -187,7 +188,7 @@ class T3Tui(App[None]):
         pane = self.query_one(ThreadChatPane)
         tid = self.workspace.active_thread_id
         thread = self.workspace.threads.get(tid) if tid else None
-        proj = self.workspace.project_title(thread.project_id) if thread else ""
+        proj = self.workspace.project_title(thread["projectId"]) if thread else ""
         running = (self.timeline.is_running if self.timeline else False) or (
             thread_is_running(thread) if thread else False
         )
@@ -327,11 +328,8 @@ class T3Tui(App[None]):
     @work(group="create")
     async def _create_thread(self, project_id: str, title: str) -> None:
         project = self.workspace.projects.get(project_id)
-        model_selection = (
-            project.default_model_selection
-            if project and project.default_model_selection
-            else {"instanceId": "default", "model": "default"}
-        )
+        default = project.get("defaultModelSelection") if project else None
+        model_selection: ModelSelection = default or {"instanceId": "default", "model": "default"}
         try:
             thread_id, _ = await self.backend.create_thread(
                 project_id, title, model_selection=model_selection
