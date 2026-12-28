@@ -77,6 +77,11 @@ async def test_images_in_messages_and_tool_calls(
         assert "image/png" not in message.source  # drawn, not a placeholder
         tool = next(t for t in screen.query(ToolCallView) if t.entry.tool_call_id == "media-tool")
         assert tool.query(ImageView)
+        if mode != "off":  # laid out a bit after they are mounted
+            await until(
+                pilot,
+                lambda: [p.size.area > 0 for p in screen.query(".image-pixels")] == [True, True],
+            )
         for view in screen.query(ImageView):
             caption = str(view.query_one(".image-caption").render())
             assert caption.startswith("image: image/png")

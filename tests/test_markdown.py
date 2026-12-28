@@ -189,7 +189,7 @@ async def test_links_other_than_web_links_need_a_confirmation(
         await until(pilot, lambda: opened == ["https://example.com"])
         markdown.post_message(AgentMarkdown.LinkClicked(markdown, "vscode://file/x"))
         await until(pilot, lambda: isinstance(app.screen, ConfirmScreen))
-        assert "vscode://file/x" in app.screen_text()
+        await until(pilot, lambda: "vscode://file/x" in app.screen_text())  # drawn a bit later
         assert opened == ["https://example.com"]
         await pilot.press("y")
         await until(pilot, lambda: opened == ["https://example.com", "vscode://file/x"])

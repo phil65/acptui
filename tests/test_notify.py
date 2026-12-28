@@ -73,6 +73,7 @@ async def test_questions_and_turn_ends_raise_alerts(
         screen = await connected(pilot, app)
         await send(pilot, "edit something")
         await until(pilot, lambda: isinstance(app.screen, PermissionScreen))
+        await until(pilot, lambda: bool(app.alerts))  # recorded after the dialog opened
         question = app.alerts[-1]
         assert question.kind == "question"
         assert question.title == "Demo agent: Allow the demo agent to edit this file?"
